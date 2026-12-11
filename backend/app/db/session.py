@@ -1,1 +1,39 @@
-# TODO: configure AsyncEngine, session factory and migrations.
+from collections.abc import AsyncIterator
+
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
+
+from app.core.config import settings
+
+
+engine: AsyncEngine = create_async_engine(settings.database_url, future=True)
+session_factory = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
+
+
+async def get_db() -> AsyncIterator[AsyncSession]:
+    async with session_factory() as session:
+        yield session
+
+
+async def init_db() -> None:
+    from sqlalchemy import text
+
+    from app.db.models import Base, CourseRow
+
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+        if settings.database_url.startswith("sqlite"):
+            columns = await connection.execute(text("PRAGMA table_info(sessions)"))
+            names = {row[1] for row in columns.fetchall()}
+            if "turn_count" not in names:
+                await connection.execute(text("ALTER TABLE sessions ADD COLUMN turn_count INTEGER NOT NULL DEFAULT 0"))
+
+    async with session_factory() as db:
+        existing = await db.get(CourseRow, "demo-course")
+        if existing is None:
+            db.add(CourseRow(
+                id="demo-course",
+                title="Цифровой маркетинг",
+                description="Демонстрационный интерактивный курс",
+                status="published",
+            ))
+            await db.commit()

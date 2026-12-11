@@ -9,4 +9,5 @@ class LearningSession:
     status: str = "created"
     active_generation_id: str | None = None
     plan_version: int = 1
+    turn_count: int = 0
     updated_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))

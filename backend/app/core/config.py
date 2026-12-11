@@ -17,6 +17,12 @@ class Settings(BaseSettings):
     yandex_speechkit_endpoint: str = "https://stt.api.cloud.yandex.net"
     yandex_gpt_model_uri: str = ""
     yandex_object_storage_endpoint: str = "https://storage.yandexcloud.net"
+    cors_origins: list[str] = [
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+        "http://localhost:3001",
+        "http://127.0.0.1:3001",
+    ]
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
 settings = Settings()

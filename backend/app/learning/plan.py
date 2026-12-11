@@ -10,5 +10,15 @@ class LearningPlanEngine:
         return LearningPlan(version=1, blocks=[{"id": "intro", "status": "pending"}])
 
     async def adapt(self, plan: LearningPlan, signal: dict) -> LearningPlan:
-        # TODO: persist reason and produce a new immutable plan version.
-        return LearningPlan(version=plan.version + 1, blocks=plan.blocks)
+        reason = signal.get("reason", "Адаптация по прогрессу слушателя")
+        blocks = [dict(block) for block in plan.blocks]
+        for block in blocks:
+            block["status"] = block.get("status", "pending")
+        if signal.get("understood") is False:
+            blocks.insert(0, {"id": "review", "status": "pending", "reason": reason})
+        elif signal.get("understood") is True:
+            for block in blocks:
+                if block["status"] == "pending":
+                    block["status"] = "available"
+                    break
+        return LearningPlan(version=plan.version + 1, blocks=blocks)

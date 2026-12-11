@@ -1,14 +1,27 @@
 from uuid import uuid4
-from app.courses.models import Course
+
+from sqlalchemy import select
+
+from app.db.models import CourseRow
+from app.db.session import session_factory
+
 
 class CourseService:
     def __init__(self) -> None:
-        self._courses: dict[str, Course] = {}
+        pass
 
     async def create(self, title: str, description: str = "") -> dict:
-        course = Course(id=str(uuid4()), title=title, description=description)
-        self._courses[course.id] = course
+        course = CourseRow(id=str(uuid4()), title=title, description=description)
+        async with session_factory() as db:
+            db.add(course)
+            await db.commit()
         return {"id": course.id, "title": course.title, "description": course.description, "status": course.status}
 
     async def list(self) -> list[dict]:
-        return [{"id": c.id, "title": c.title, "description": c.description, "status": c.status} for c in self._courses.values()]
+        async with session_factory() as db:
+            result = await db.execute(select(CourseRow).order_by(CourseRow.created_at.desc()))
+            courses = result.scalars().all()
+        return [
+            {"id": course.id, "title": course.title, "description": course.description, "status": course.status}
+            for course in courses
+        ]
