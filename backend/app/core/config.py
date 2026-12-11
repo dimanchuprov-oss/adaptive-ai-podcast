@@ -11,6 +11,12 @@ class Settings(BaseSettings):
     stt_provider: str = "stub"
     tts_provider: str = "stub"
     ai_session_budget: float = 5.0
+    yandex_cloud_folder_id: str = ""
+    yandex_api_key: str = ""
+    yandex_iam_token: str = ""
+    yandex_speechkit_endpoint: str = "https://stt.api.cloud.yandex.net"
+    yandex_gpt_model_uri: str = ""
+    yandex_object_storage_endpoint: str = "https://storage.yandexcloud.net"
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
 settings = Settings()
