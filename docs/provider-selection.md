@@ -2,11 +2,12 @@
 
 ## Зафиксированное решение
 
-- **Инфраструктура:** Yandex Cloud.
+- **Инфраструктура приложения до защиты:** один VPS с Docker Compose.
+- **AI-провайдер:** Yandex Cloud только для SpeechKit и, при необходимости, YandexGPT.
 - **STT для первой интеграции:** Yandex SpeechKit, так как нужен русский язык и не хочется поднимать отдельную GPU-инфраструктуру для Whisper.
 - **Whisper:** запасной адаптер `backend/app/ai/providers/whisper.py`; его можно подключить позднее без изменения `VoiceService`.
 - **LLM:** сначала stub, затем один выбранный провайдер через `LLMProvider`. YandexGPT можно подключить через `yandex.py`.
-- **Данные:** Managed PostgreSQL/pgvector и Object Storage; Redis/Valkey — для realtime-состояния и фоновых задач.
+- **Данные до защиты:** PostgreSQL/pgvector, Redis и MinIO в Docker на VPS. Managed PostgreSQL, Valkey и Object Storage Yandex Cloud оставляем за пределами MVP.
 
 ## Что требуется для подключения
 
