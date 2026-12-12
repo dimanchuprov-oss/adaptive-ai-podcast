@@ -76,7 +76,12 @@ class YandexGPTProvider:
         self.model_uri = model_uri or (f"gpt://{folder_id}/yandexgpt/latest" if folder_id else "")
 
     async def generate(self, prompt: str, context: list[dict], speaker_id: str) -> LLMTurn:
-        system = "Отвечай на русском языке. Используй только предоставленный контекст курса."
+        system = (
+            "Отвечай на русском языке только по предоставленным коротким выдержкам. "
+            "Дай прямой краткий ответ на вопрос: максимум 2 предложения. "
+            "Не пересказывай документ целиком и не повторяй выдержку дословно без необходимости. "
+            "Если выдержки недостаточно, прямо скажи об этом."
+        )
         if context:
             system += " Источники контекста: " + str(context)
 
@@ -86,7 +91,7 @@ class YandexGPTProvider:
                 headers={"Authorization": f"Api-Key {self.api_key}"},
                 json={
                     "modelUri": self.model_uri,
-                    "completionOptions": {"stream": False, "temperature": 0.3, "maxTokens": 800},
+                    "completionOptions": {"stream": False, "temperature": 0.3, "maxTokens": 250},
                     "messages": [
                         {"role": "system", "text": system},
                         {"role": "user", "text": prompt},

@@ -1,0 +1,35 @@
+import asyncio
+
+from app.ai.providers.stub import StubLLMProvider
+from app.ai.rag.service import _relevant_excerpt
+
+
+def test_relevant_excerpt_returns_matching_sentence_not_whole_document():
+    document = (
+        "Здравствуйте! Мы измерили шум нашего сканера — до 0,4 миллиметра. "
+        "Зимой проведем пилот на реальных образцах. Весной ускорим алгоритм."
+    )
+
+    score, excerpt = _relevant_excerpt("Какой шум измерили у сканера?", document)
+
+    assert score > 0
+    assert excerpt == "Мы измерили шум нашего сканера — до 0,4 миллиметра."
+    assert "Зимой проведем пилот" not in excerpt
+
+
+def test_stub_answers_with_only_the_retrieved_excerpt():
+    excerpt = "Мы измерили шум нашего сканера — до 0,4 миллиметра."
+
+    turn = asyncio.run(StubLLMProvider().generate(
+        prompt="Какой шум у сканера?",
+        context=[{
+            "source_id": "document-id",
+            "locator": "страница 1",
+            "text": excerpt,
+        }],
+        speaker_id="alexander",
+    ))
+
+    assert excerpt in turn.text
+    assert "Зимой проведем пилот" not in turn.text
+    assert turn.citations == [{"source_id": "document-id", "locator": "страница 1"}]
