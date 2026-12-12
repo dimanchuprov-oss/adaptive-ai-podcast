@@ -45,6 +45,11 @@ def test_upload_writes_bytes_and_content_type(monkeypatch):
 
     with Stubber(client) as stubber:
         stubber.add_response(
+            "head_bucket",
+            {"ResponseMetadata": {"HTTPStatusCode": 200}},
+            {"Bucket": "course-materials"},
+        )
+        stubber.add_response(
             "put_object",
             {"ETag": '"etag"', "ResponseMetadata": {"HTTPStatusCode": 200}},
             {

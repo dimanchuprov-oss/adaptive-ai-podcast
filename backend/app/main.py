@@ -1,3 +1,4 @@
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -6,13 +7,23 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.router import api_router
 from app.core.config import settings
 from app.db.session import init_db
-from app.storage.object_store import object_storage
+from app.storage.object_store import ObjectStorageError, object_storage
+
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await init_db()
-    await object_storage.ensure_bucket()
+    try:
+        await object_storage.ensure_bucket()
+    except ObjectStorageError:
+        if settings.app_env != "development":
+            raise
+        logger.warning(
+            "S3 is unavailable; course uploads will fail until object storage is restored",
+            exc_info=True,
+        )
     yield
 
 

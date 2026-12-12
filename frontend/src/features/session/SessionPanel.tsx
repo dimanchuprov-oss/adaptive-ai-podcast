@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, Mic, Pause, Play, RotateCcw } from "lucide-react";
 import { AvatarStage } from "../../avatar-engine/AvatarStage";
 import { sessionApi } from "../../services/sessionApi";
@@ -11,7 +11,17 @@ export function SessionPanel({ courseId, courseTitle, onBack }: { courseId: stri
   const [answer, setAnswer] = useState("");
   const [status, setStatus] = useState("Подключение к сессии…");
   const [activeSpeaker, setActiveSpeaker] = useState("ekaterina");
-  const [amplitude, setAmplitude] = useState(0);
+  const [isSpeaking, setIsSpeaking] = useState(false);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const audioUrlRef = useRef<string | null>(null);
+  const speechTimeoutRef = useRef<number | null>(null);
+
+  const clearSpeechTimeout = useCallback(() => {
+    if (speechTimeoutRef.current !== null) {
+      window.clearTimeout(speechTimeoutRef.current);
+      speechTimeoutRef.current = null;
+    }
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -21,6 +31,12 @@ export function SessionPanel({ courseId, courseTitle, onBack }: { courseId: stri
         const text = String((event.payload as Record<string, unknown>)?.text ?? "");
         setAnswer(text);
         setStatus("Ответ готов");
+        clearSpeechTimeout();
+        setIsSpeaking(true);
+        speechTimeoutRef.current = window.setTimeout(() => {
+          setIsSpeaking(false);
+          speechTimeoutRef.current = null;
+        }, Math.min(14000, Math.max(3200, text.length * 42)));
         const speakerId = String((event.payload as Record<string, unknown>)?.speaker_id ?? "ekaterina");
         setActiveSpeaker(speakerId);
         fetch("/api/voice/synthesize", {
@@ -30,34 +46,48 @@ export function SessionPanel({ courseId, courseTitle, onBack }: { courseId: stri
         }).then((response) => response.blob()).then((blob) => {
           const url = URL.createObjectURL(blob);
           const audio = new Audio(url);
-          const context = new AudioContext();
-          const source = context.createMediaElementSource(audio);
-          const analyser = context.createAnalyser();
-          analyser.fftSize = 128;
-          source.connect(analyser);
-          analyser.connect(context.destination);
-          const data = new Uint8Array(analyser.frequencyBinCount);
-          let frame = 0;
-          const updateLipSync = () => {
-            analyser.getByteFrequencyData(data);
-            const average = data.reduce((sum, value) => sum + value, 0) / data.length;
-            setAmplitude(Math.min(1, average / 64));
-            if (!audio.paused) frame = requestAnimationFrame(updateLipSync);
-            else setAmplitude(0);
-          };
+          audioRef.current?.pause();
+          if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
+          audioRef.current = audio;
+          audioUrlRef.current = url;
           audio.onplay = () => {
-            void context.resume();
-            updateLipSync();
+            clearSpeechTimeout();
+            setIsSpeaking(true);
           };
           audio.onended = () => {
-            cancelAnimationFrame(frame);
-            setAmplitude(0);
-            void context.close();
+            clearSpeechTimeout();
+            setIsSpeaking(false);
+            if (audioRef.current === audio) {
+              audioRef.current = null;
+              audioUrlRef.current = null;
+            }
             URL.revokeObjectURL(url);
           };
-          void audio.play();
-        }).catch(() => setStatus("Ответ готов · озвучивание недоступно"));
+          audio.onerror = () => {
+            if (audioRef.current === audio) {
+              audioRef.current = null;
+              audioUrlRef.current = null;
+            }
+            URL.revokeObjectURL(url);
+          };
+          void audio.play().catch(() => {
+            setStatus("Ответ готов · озвучивание недоступно");
+            if (audioRef.current === audio) {
+              audioRef.current = null;
+              audioUrlRef.current = null;
+            }
+            URL.revokeObjectURL(url);
+          });
+        }).catch(() => {
+          setStatus("Ответ готов · озвучивание недоступно");
+        });
       } else if (event.type === "session.interrupted") {
+        audioRef.current?.pause();
+        audioRef.current = null;
+        if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
+        audioUrlRef.current = null;
+        clearSpeechTimeout();
+        setIsSpeaking(false);
         setStatus("Ответ прерван");
       } else if (event.type === "session.state") {
         setStatus(String((event.payload as Record<string, unknown>)?.status ?? "Готово"));
@@ -71,9 +101,14 @@ export function SessionPanel({ courseId, courseTitle, onBack }: { courseId: stri
 
     return () => {
       cancelled = true;
+      audioRef.current?.pause();
+      audioRef.current = null;
+      if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
+      audioUrlRef.current = null;
+      clearSpeechTimeout();
       sessionApi.disconnect();
     };
-  }, [courseId]);
+  }, [clearSpeechTimeout, courseId]);
 
   function ask() {
     if (!sessionId || !question.trim()) return;
@@ -97,7 +132,7 @@ export function SessionPanel({ courseId, courseTitle, onBack }: { courseId: stri
 
         <div className="presenters">
           <div className="presenter active">
-            <AvatarStage speakerId="ekaterina" speaking={activeSpeaker === "ekaterina"} amplitude={amplitude} />
+            <AvatarStage speakerId="ekaterina" speaking={isSpeaking && activeSpeaker === "ekaterina"} />
             <strong>Екатерина</strong><small>Модератор</small>
           </div>
           <div className="session-dialog">
@@ -106,7 +141,7 @@ export function SessionPanel({ courseId, courseTitle, onBack }: { courseId: stri
             {answer ? <p>{answer}</p> : <p>Разберём ключевые идеи занятия и сразу проверим понимание.</p>}
           </div>
           <div className="presenter">
-            <AvatarStage speakerId="alexander" speaking={activeSpeaker === "alexander"} amplitude={amplitude} />
+            <AvatarStage speakerId="alexander" speaking={isSpeaking && activeSpeaker === "alexander"} />
             <strong>Александр</strong><small>Эксперт</small>
           </div>
         </div>

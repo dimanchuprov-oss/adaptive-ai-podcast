@@ -71,6 +71,7 @@ class S3ObjectStorage:
         content: bytes,
         content_type: str,
     ) -> None:
+        await self.ensure_bucket()
         try:
             await run_in_threadpool(
                 self._client.put_object,
