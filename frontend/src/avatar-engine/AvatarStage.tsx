@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 
 type AvatarPose =
-  | "greeting"
   | "neutral"
   | "speaking"
   | "explaining"
@@ -11,8 +10,17 @@ type AvatarPose =
   | "pause"
   | "serious";
 
-const speakingPoses: AvatarPose[] = ["speaking", "explaining", "speaking", "smile"];
-const listeningPoses: AvatarPose[] = ["neutral", "listening", "neutral", "thinking", "pause", "serious"];
+type AvatarCharacter = "ekaterina" | "alexander";
+
+const speakingPose: Record<AvatarCharacter, AvatarPose> = {
+  ekaterina: "speaking",
+  alexander: "speaking",
+};
+
+const listeningPoses: Record<AvatarCharacter, AvatarPose[]> = {
+  ekaterina: ["neutral", "listening", "thinking", "pause", "serious"],
+  alexander: ["neutral", "listening", "thinking", "pause", "serious"],
+};
 
 export function AvatarStage({
   speakerId,
@@ -21,27 +29,27 @@ export function AvatarStage({
   speakerId: string;
   speaking?: boolean;
 }) {
-  const isModerator = speakerId === "ekaterina";
-  const character = isModerator ? "ekaterina" : "alexander";
-  const [pose, setPose] = useState<AvatarPose>("greeting");
+  const character: AvatarCharacter = speakerId === "ekaterina" ? "ekaterina" : "alexander";
+  const isModerator = character === "ekaterina";
+  const [pose, setPose] = useState<AvatarPose>("neutral");
 
   useEffect(() => {
+    const poses = listeningPoses[character];
+    setPose(speaking ? speakingPose[character] : poses[0]);
+
+    if (speaking) return;
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      setPose(speaking ? "speaking" : "neutral");
       return;
     }
 
-    const poses = speaking ? speakingPoses : listeningPoses;
     let poseIndex = 0;
-    setPose(speaking ? poses[0] : "greeting");
-
     const interval = window.setInterval(() => {
       poseIndex = (poseIndex + 1) % poses.length;
       setPose(poses[poseIndex]);
-    }, speaking ? 1450 : 2800);
+    }, 2800);
 
     return () => window.clearInterval(interval);
-  }, [speakerId, speaking]);
+  }, [character, speaking]);
 
   const image = `/avatars/reactions/${character}-${pose}.webp`;
 
@@ -50,6 +58,9 @@ export function AvatarStage({
       className={`avatar-placeholder${speaking ? " speaking" : ""}`}
       aria-label={`Ведущий: ${speakerId}${speaking ? " говорит" : " слушает"}`}
       data-pose={pose}
+      data-character={character}
+      data-speaker-state={speaking ? "speaking" : "listening"}
+      data-mouth-state={speaking ? "open" : "closed"}
     >
       <img
         key={image}
