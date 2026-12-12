@@ -135,7 +135,7 @@ export default function HomePage() {
               <div className="hero-orbit orbit-one" />
               <div className="hero-orbit orbit-two" />
               <div className="hero-avatar">
-                <span>Е</span>
+                <img src="/avatars/cat-avatar.png" alt="" />
               </div>
             </div>
           </article>

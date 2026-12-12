@@ -42,8 +42,8 @@ button { cursor: pointer; }
 .hero-copy p { max-width: 440px; margin: 0 0 18px; color: #69728a; line-height: 1.55; }
 .primary-button { height: 44px; border: 0; border-radius: 8px; background: #2143c4; color: white; display: inline-flex; align-items: center; gap: 10px; padding: 0 18px; font-weight: 800; box-shadow: 0 10px 24px rgba(33,67,196,.18); }
 .hero-visual { position: absolute; right: 0; bottom: 0; width: 44%; height: 100%; }
-.hero-avatar { position: absolute; right: 44px; bottom: 0; width: 158px; height: 215px; border-radius: 90px 90px 18px 18px; display: grid; place-items: center; background: linear-gradient(145deg, #fff 0 18%, #8e9de2 18% 100%); box-shadow: inset 0 0 0 12px rgba(255,255,255,.28); }
-.hero-avatar span { width: 92px; height: 92px; border-radius: 50%; display: grid; place-items: center; background: #d5b49d; color: #55443d; font-family: Georgia, serif; font-size: 48px; }
+.hero-avatar { position: absolute; right: 44px; bottom: 0; width: 158px; height: 215px; overflow: hidden; border-radius: 90px 90px 18px 18px; box-shadow: inset 0 0 0 12px rgba(255,255,255,.28); }
+.hero-avatar img { width: 100%; height: 100%; object-fit: cover; object-position: center top; }
 .hero-orbit { position: absolute; border: 1px solid rgba(57,79,176,.16); border-radius: 50%; }
 .orbit-one { width: 260px; height: 260px; right: -70px; bottom: -110px; }
 .orbit-two { width: 330px; height: 330px; right: -105px; bottom: -145px; }
