@@ -1,4 +1,4 @@
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
 from app.sessions.service import SessionService
 from app.realtime.protocol import ClientEvent
@@ -11,7 +11,10 @@ class StartSessionRequest(BaseModel):
 
 @router.post("")
 async def start_session(request: StartSessionRequest) -> dict:
-    return await service.start(course_id=request.course_id, user_id="demo-user")
+    try:
+        return await service.start(course_id=request.course_id, user_id="demo-user")
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 @router.websocket("/{session_id}/ws")
 async def session_socket(websocket: WebSocket, session_id: str) -> None:

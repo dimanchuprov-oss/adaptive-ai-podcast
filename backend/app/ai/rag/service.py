@@ -1,4 +1,5 @@
 from sqlalchemy import select
+import re
 
 from app.db.models import ChunkRow
 from app.db.session import session_factory
@@ -10,12 +11,17 @@ class RAGService:
             result = await db.execute(select(ChunkRow).where(ChunkRow.course_id == course_id))
             chunks = result.scalars().all()
 
-        terms = [term.casefold() for term in query.split() if len(term) > 2]
+        terms = [
+            term.casefold()
+            for term in re.findall(r"[^\W\d_]+", query.casefold(), flags=re.UNICODE)
+            if len(term) > 2
+        ]
         ranked: list[tuple[float, ChunkRow]] = []
         for chunk in chunks:
             text = chunk.text.casefold()
             score = float(sum(text.count(term) for term in terms)) if terms else 0.0
-            ranked.append((score, chunk))
+            if score > 0:
+                ranked.append((score, chunk))
 
         ranked.sort(key=lambda item: item[0], reverse=True)
         return [

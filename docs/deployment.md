@@ -11,7 +11,7 @@
 - background worker;
 - PostgreSQL с расширением `vector` через образ `pgvector/pgvector:pg16`;
 - Redis;
-- MinIO или локальный volume для PDF, DOCX и аудио;
+- MinIO для исходных PDF, DOCX и аудио; метаданные и RAG-чанки хранятся в PostgreSQL;
 - Nginx и HTTPS — только если нужен внешний публичный адрес.
 
 Эти сервисы уже описаны в корневом `docker-compose.yml`.
@@ -81,6 +81,20 @@ S3_ENDPOINT=http://minio:9000
 S3_BUCKET=course-materials
 S3_ACCESS_KEY=minio
 S3_SECRET_KEY=minio123
+S3_REGION=us-east-1
+S3_ADDRESSING_STYLE=path
+MAX_UPLOAD_SIZE_BYTES=20971520
 ```
 
-До получения ключа разработка идёт с `stub`-провайдерами. Настоящие секреты не коммитятся.
+Bucket создаётся backend автоматически при старте. Backend сохраняет в БД только ключ объекта, а индексирует документ из загруженных байтов. Локальные файлы, загруженные до перехода на S3, можно перенести командой из `backend` (для локальной SQLite-базы):
+
+```bash
+cd backend
+DATABASE_URL=sqlite+aiosqlite:///./local.db \
+S3_ENDPOINT=http://127.0.0.1:9000 \
+python -m app.storage.migrate_local
+```
+
+Команда обновляет `documents.storage_path`, но намеренно оставляет локальные оригиналы для проверки и ручной очистки.
+
+Для внешнего S3-совместимого хранилища укажи его endpoint, bucket и ключи в `S3_*`. До получения AI-ключей разработка идёт с `stub`-провайдерами. Настоящие секреты не коммитятся.

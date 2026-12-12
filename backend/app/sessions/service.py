@@ -2,7 +2,7 @@ from uuid import uuid4
 
 from sqlalchemy import select
 
-from app.db.models import SessionRow
+from app.db.models import CourseRow, SessionRow
 from app.db.session import session_factory
 from app.sessions.models import LearningSession
 from app.realtime.protocol import ClientEvent
@@ -14,6 +14,11 @@ class SessionService:
         self._orchestrator = Orchestrator()
 
     async def start(self, course_id: str, user_id: str) -> dict:
+        async with session_factory() as db:
+            course = await db.get(CourseRow, course_id)
+            if course is None:
+                raise KeyError("Course not found")
+
         session = LearningSession(id=str(uuid4()), course_id=course_id, user_id=user_id, status="active")
         self._sessions[session.id] = session
         async with session_factory() as db:

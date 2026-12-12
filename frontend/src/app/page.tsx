@@ -67,6 +67,7 @@ export default function HomePage() {
       await fetch(`/api/courses/${course.id}/materials`, { method: "POST", body: form });
     }
     setBackendCourses((current) => [...current, {
+      id: course.id,
       title: course.title,
       category: "Разработка",
       lessons: 12,
