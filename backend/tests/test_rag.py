@@ -17,6 +17,24 @@ def test_relevant_excerpt_returns_matching_sentence_not_whole_document():
     assert "Зимой проведем пилот" not in excerpt
 
 
+def test_relevant_excerpt_matches_project_title_with_markdown_heading():
+    document = (
+        "Наш проект — программно-аппаратный комплекс для автоматического контроля "
+        "качества и отбраковки мелких изделий по 3D-сканам. "
+        "Зимой проведем пилот на реальных образцах."
+    )
+
+    score, excerpt = _relevant_excerpt(
+        "### Программно-аппаратный комплекс для автоматического контроля качества "
+        "и отбраковки мелких изделий по 3D-сканам.?",
+        document,
+    )
+
+    assert score > 0
+    assert excerpt.startswith("Наш проект")
+    assert "Зимой проведем пилот" not in excerpt
+
+
 def test_stub_answers_with_only_the_retrieved_excerpt():
     excerpt = "Мы измерили шум нашего сканера — до 0,4 миллиметра."
 

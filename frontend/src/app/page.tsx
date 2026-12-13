@@ -23,59 +23,80 @@ const courses = [
   { title: "Структуры данных", category: "Разработка", lessons: 18, duration: "25 ч", price: "54 000", image: "https://images.unsplash.com/photo-1516321318423-f06f85e504b3?auto=format&fit=crop&w=900&q=85" },
 ];
 
+type CourseCategory = "Маркетинг" | "Аналитика" | "Дизайн" | "Разработка";
+type Course = (typeof courses)[number] & { id?: string };
+
 export default function HomePage() {
   const [view, setView] = useState<"courses" | "session">("courses");
   const [category, setCategory] = useState("Все курсы");
   const [search, setSearch] = useState("");
-  const [selectedCourse, setSelectedCourse] = useState<(typeof courses)[number] & { id?: string }>(courses[0]);
+  const [selectedCourse, setSelectedCourse] = useState<Course>(courses[0]);
   const [showCreate, setShowCreate] = useState(false);
-  const [backendCourses, setBackendCourses] = useState<Array<(typeof courses)[number] & { id?: string }>>([]);
+  const [backendCourses, setBackendCourses] = useState<Course[]>([]);
   const [newTitle, setNewTitle] = useState("Процедурная генерация рельефа");
   const [newDescription, setNewDescription] = useState("Генерация рельефа по трёхцветному топологическому графу");
+  const [newCategory, setNewCategory] = useState<CourseCategory>("Разработка");
+  const [createError, setCreateError] = useState("");
+  const [courseNotice, setCourseNotice] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     fetch("/api/courses")
       .then((response) => response.json())
-      .then((rows: Array<{ id: string; title: string; description: string }>) => {
+      .then((rows: Array<{ id: string; title: string; description: string; category?: CourseCategory }>) => {
         const mapped = rows.map((row) => ({
           title: row.title,
-          category: row.id === "demo-course" ? "Маркетинг" : "Разработка",
+          category: row.category ?? (row.id === "demo-course" ? "Маркетинг" : "Разработка"),
           lessons: 12,
           duration: "18 ч",
           price: "0",
           image: "https://images.unsplash.com/photo-1533134486753-c833f0ed4866?auto=format&fit=crop&w=900&q=85",
           id: row.id,
-        })) as Array<(typeof courses)[number] & { id?: string }>;
+        }));
         setBackendCourses(mapped.sort((a, b) => a.title === "Процедурная генерация рельефа" ? -1 : 1));
       })
       .catch(() => setBackendCourses([]));
   }, []);
 
   async function createCourse() {
-    const response = await fetch("/api/courses", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title: newTitle, description: newDescription }),
-    });
-    if (!response.ok) return;
-    const course = await response.json() as { id: string; title: string; description: string };
-    const file = fileInputRef.current?.files?.[0];
-    if (file) {
-      const form = new FormData();
-      form.append("file", file);
-      await fetch(`/api/courses/${course.id}/materials`, { method: "POST", body: form });
+    setCreateError("");
+    try {
+      const response = await fetch("/api/courses", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: newTitle, description: newDescription, category: newCategory }),
+      });
+      if (!response.ok) throw new Error("Не удалось создать курс");
+      const course = await response.json() as { id: string; title: string; description: string; category: CourseCategory };
+      setBackendCourses((current) => [...current, {
+        id: course.id,
+        title: course.title,
+        category: course.category,
+        lessons: 12,
+        duration: "18 ч",
+        price: "0",
+        image: "https://images.unsplash.com/photo-1533134486753-c833f0ed4866?auto=format&fit=crop&w=900&q=85",
+      }]);
+      setShowCreate(false);
+      setCourseNotice("");
+      const file = fileInputRef.current?.files?.[0];
+      if (file) {
+        try {
+          const form = new FormData();
+          form.append("file", file);
+          const uploadResponse = await fetch(`/api/courses/${course.id}/materials`, { method: "POST", body: form });
+          if (!uploadResponse.ok) {
+            const result = await uploadResponse.json() as { detail?: string };
+            throw new Error(result.detail ?? "не удалось загрузить учебный материал");
+          }
+        } catch (error) {
+          const detail = error instanceof Error ? error.message : "не удалось загрузить учебный материал";
+          setCourseNotice(`Курс создан, но ${detail}`);
+        }
+      }
+    } catch (error) {
+      setCreateError(error instanceof Error ? error.message : "Не удалось создать курс");
     }
-    setBackendCourses((current) => [...current, {
-      id: course.id,
-      title: course.title,
-      category: "Разработка",
-      lessons: 12,
-      duration: "18 ч",
-      price: "0",
-      image: "https://images.unsplash.com/photo-1533134486753-c833f0ed4866?auto=format&fit=crop&w=900&q=85",
-    }]);
-    setShowCreate(false);
   }
 
   const courseCatalog = backendCourses.length ? backendCourses : courses;
@@ -86,7 +107,7 @@ export default function HomePage() {
     return matchesCategory && matchesSearch;
   }), [category, search, courseCatalog]);
 
-  function openCourse(course: typeof courses[number]) {
+  function openCourse(course: Course) {
     setSelectedCourse(course);
     setView("session");
   }
@@ -194,6 +215,7 @@ export default function HomePage() {
             </div>
           </div>
 
+          {courseNotice && <p className="course-notice" role="alert">{courseNotice}</p>}
           <div className="course-grid">
             {filteredCourses.map((course) => (
               <article className="course-card" key={course.title}>
@@ -225,7 +247,16 @@ export default function HomePage() {
             <h2>Добавить курс</h2>
             <label>Название<input value={newTitle} onChange={(event) => setNewTitle(event.target.value)} /></label>
             <label>Описание<textarea value={newDescription} onChange={(event) => setNewDescription(event.target.value)} /></label>
+            <label>Категория
+              <select value={newCategory} onChange={(event) => setNewCategory(event.target.value as CourseCategory)}>
+                <option>Маркетинг</option>
+                <option>Аналитика</option>
+                <option>Дизайн</option>
+                <option>Разработка</option>
+              </select>
+            </label>
             <label>Учебный материал<input ref={fileInputRef} type="file" accept=".docx,.pdf,.txt,.md" /></label>
+            {createError && <p role="alert">{createError}</p>}
             <div className="modal-actions"><button onClick={() => setShowCreate(false)}>Отмена</button><button className="primary-button" onClick={createCourse}>Создать курс</button></div>
           </section>
         </div>

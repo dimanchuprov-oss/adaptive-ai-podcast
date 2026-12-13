@@ -1,6 +1,6 @@
 import logging
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, File, HTTPException, UploadFile
@@ -21,10 +21,15 @@ logger = logging.getLogger(__name__)
 class CreateCourseRequest(BaseModel):
     title: str
     description: str = ""
+    category: Literal["Маркетинг", "Аналитика", "Дизайн", "Разработка"] = "Разработка"
 
 @router.post("")
 async def create_course(request: CreateCourseRequest) -> dict:
-    course = await service.create(title=request.title, description=request.description)
+    course = await service.create(
+        title=request.title,
+        description=request.description,
+        category=request.category,
+    )
     return course
 
 @router.get("")

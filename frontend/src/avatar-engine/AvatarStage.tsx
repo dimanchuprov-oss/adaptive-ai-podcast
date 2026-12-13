@@ -46,7 +46,7 @@ export function AvatarStage({
     const interval = window.setInterval(() => {
       poseIndex = (poseIndex + 1) % poses.length;
       setPose(poses[poseIndex]);
-    }, 2800);
+    }, 6500);
 
     return () => window.clearInterval(interval);
   }, [character, speaking]);

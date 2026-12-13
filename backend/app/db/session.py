@@ -27,6 +27,16 @@ async def init_db() -> None:
             if "turn_count" not in names:
                 await connection.execute(text("ALTER TABLE sessions ADD COLUMN turn_count INTEGER NOT NULL DEFAULT 0"))
 
+            columns = await connection.execute(text("PRAGMA table_info(courses)"))
+            names = {row[1] for row in columns.fetchall()}
+            if "category" not in names:
+                await connection.execute(
+                    text("ALTER TABLE courses ADD COLUMN category VARCHAR(32) NOT NULL DEFAULT 'Разработка'")
+                )
+                await connection.execute(
+                    text("UPDATE courses SET category = 'Маркетинг' WHERE id = 'demo-course'")
+                )
+
     async with session_factory() as db:
         existing = await db.get(CourseRow, "demo-course")
         if existing is None:
@@ -34,6 +44,7 @@ async def init_db() -> None:
                 id="demo-course",
                 title="Цифровой маркетинг",
                 description="Демонстрационный интерактивный курс",
+                category="Маркетинг",
                 status="published",
             ))
             await db.commit()
