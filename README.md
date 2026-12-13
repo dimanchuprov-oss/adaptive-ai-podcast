@@ -80,7 +80,7 @@ docker compose --profile local-s3 up -d --build
 - [`docs/architecture.md`](docs/architecture.md) — модульная архитектура MVP и поток перебивания по `generation_id`.
 - [`docs/roadmap.md`](docs/roadmap.md) — исходный 10-этапный план реализации к защите.
 - [`docs/deployment.md`](docs/deployment.md) — развёртывание в Docker Compose, настройка Yandex Object Storage / MinIO и AI-ключей.
-- [`docs/TECHNICAL_SPECIFICATION.md`](docs/TECHNICAL_SPECIFICATION.md) — базовая техническая спецификация и контракты MVP.
+- [`TECHNICAL_SPECIFICATION.md`](TECHNICAL_SPECIFICATION.md) — исходная техническая спецификация и контракты MVP.
 
 ## Виртуальные ведущие: Александр и Екатерина
 
@@ -96,8 +96,8 @@ docker compose --profile local-s3 up -d --build
 
 **Реализовано в MVP:** создание курсов; загрузка документов в S3 и парсинг (`.pdf`, `.docx`, `.txt`, `.md`); RAG-поиск с русским стеммингом, цитатами и честным отказом без галлюцинаций; два ведущих на YandexGPT; SpeechKit STT/TTS; перебивание с отменой `generation_id`; пауза/продолжение; мини-тесты и адаптация плана в сессии; контроль квот `UsageGuard`.
 
-**Вынесено в следующий этап (P2):** векторные эмбеддинги `pgvector`, сохранение полной истории и версий плана в отдельные таблицы БД, полноценная авторизация JWT/RBAC, потоковый TTS и пилотное тестирование на 20–30 участниках.
+**Вынесено в следующий этап (P2):** векторные эмбеддинги `pgvector`, отдельный `worker` с очередью `Redis`, сохранение полной истории и версий плана в отдельные таблицы БД, полноценная авторизация JWT/RBAC, потоковый TTS и пилотное тестирование на 20–30 участниках.
 
 ## Статус разработки
 
-Базовый сквозной MVP реализован и покрыт автотестами (`pytest`, `mypy`), собран в Docker Compose с оптимизированным multi-stage образом фронтенда и настроен для работы с Yandex Object Storage и Yandex Cloud AI. Текущий фокус — фиксация отчётных материалов и подготовка демонстрации.
+Базовый сквозной MVP реализован, собран в Docker Compose с multi-stage образом фронтенда `standalone` и настроен для работы с Yandex Object Storage и Yandex Cloud AI; проходят 29 автотестов `pytest` и проверка типов `mypy`. Ближайшие шаги перед защитой — выкладка на VPS (Caddy/HTTPS), ручной прогон с живым микрофоном и подготовка демонстрационного курса.
