@@ -44,8 +44,8 @@ flowchart LR
 |---|---|---|
 | Backend | Python, FastAPI | REST/WebSocket API, сессии, оркестрация и ingestion |
 | Frontend | React, Next.js 15, TypeScript | Портал курсов, студия занятия и прокси `/api/*` |
-| Данные | PostgreSQL 16 (+ `pgvector` образ) | Курсы, сессии, документы и текстовые чанки |
-| Очереди и кэш | Redis 7 | Кэш и координация |
+| Данные | PostgreSQL 16 (образ `pgvector`) | Курсы, сессии, документы и текстовые чанки |
+| Очереди и кэш | Redis 7 | Развёрнут в Compose как задел под кэш и фоновые задачи (в MVP не используется в runtime) |
 | Файлы | S3 (`S3ObjectStorage`) | Yandex Object Storage или опциональный локальный MinIO |
 | Реальное время | WebSocket (`generation_id`) | Диалог ведущих, перебивание, отмена задач и статусы |
 | Аватары | `AvatarStage` (2D `.webp`-спрайты) | Александр и Екатерина, состояния речи, паузы и обдумывания |
@@ -75,7 +75,7 @@ docker compose --profile local-s3 up -d --build
 
 ## Структура документации
 
-- [`docs/report.md`](docs/report.md) — **итоговый отчёт по проекту**: концепция, сравнение с аналогами (включая Google NotebookLM), гибридная архитектура, сценарии работы, распределение 5 ролей и реестр рисков.
+- [`docs/report.md`](docs/report.md) и [`docs/report.docx`](docs/report.docx) — **итоговый отчёт по проекту**: концепция, сравнение с аналогами (включая Google NotebookLM, iSpring/GetCourse), гибридная архитектура, сценарии работы, распределение 5 ролей и реестр рисков.
 - [`docs/tasks-breakdown.md`](docs/tasks-breakdown.md) — **декомпозиция задач (WBS)** по 5 ролям команды (`P0`/`P1`/`P2`) и критический путь к защите.
 - [`docs/architecture.md`](docs/architecture.md) — модульная архитектура MVP и поток перебивания по `generation_id`.
 - [`docs/roadmap.md`](docs/roadmap.md) — исходный 10-этапный план реализации к защите.
@@ -88,7 +88,7 @@ docker compose --profile local-s3 up -d --build
 - **Александр (эксперт)** — аналитично и подробно объясняет материал, отвечает на вопросы по источникам.
 - **Екатерина (модератор)** — структурирует занятие, переформулирует сложные места, ведёт мини-тесты и адаптирует план урока.
 
-Для обоих ведущих в интерфейсе `AvatarStage` подключены 2D-состояния `.webp` (`idle`, `listening`, `thinking`, `speaking`, `paused`).
+Для обоих ведущих в интерфейсе `AvatarStage` подключены 10 поз `.webp` (`neutral`, `speaking`, `explaining`, `greeting`, `smile`, `listening`, `thinking`, `pause`, `serious`, `surprised`).
 
 ![Концепт персонажа Александр](docs/assets/avatars/alexander/character-concept.png)
 

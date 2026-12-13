@@ -1,30 +1,30 @@
 # Архитектура MVP
 
-Система построена как модульный монолит на FastAPI + PostgreSQL + Redis с веб-клиентом на Next.js:
-- REST/WebSocket принимаются backend-приложением FastAPI (`sessions`, `courses`, `realtime`).
-- `SessionService` управляет состоянием учебной сессии, очередью реплик и версионированием генерации (`generation_id`).
-- `RAGService` извлекает и ранжирует фрагменты строго по материалам курса (c Russian stemming, порогом релевантности и `last_context` для уточняющих вопросов).
-- `Orchestrator` формирует структурированные реплики двух ведущих (`alexander` и `moderator` / Екатерина), применяет `UsageGuard` и защиту от галлюцинаций (`_is_refusal`).
-- Адаптеры провайдеров изолируют интеграции с YandexGPT, Yandex SpeechKit (STT/TTS) и S3-совместимым хранилищем (Yandex Object Storage или локальный MinIO).
+Система построена как модульный монолит на FastAPI + PostgreSQL с веб-клиентом на Next.js 15:
+- REST-запросы браузер отправляет на `/api/*` через proxy в `next.config.mjs` (`BACKEND_URL`), а WebSocket подключается напрямую к backend (`/api/sessions/{id}/ws`).
+- `SessionService` управляет состоянием учебной сессии, очередью реплик, планом урока и активным `generation_id`.
+- `RAGService` извлекает и ранжирует фрагменты строго по материалам курса (русский стемминг, отсев нерелевантных совпадений и `last_context` для коротких уточнений до 4 токенов).
+- `Orchestrator` чередует двух ведущих (`alexander` и `ekaterina`), применяет `UsageGuard` и проверяет отказ модели (`_is_refusal`).
+- Адаптеры изолируют внешние интеграции с YandexGPT, SpeechKit (STT/TTS) и S3 (`S3ObjectStorage`: Yandex Object Storage или опциональный локальный MinIO).
 
 ## Поток вопроса и перебивания
 
-1. Клиент отправляет `user.text` или `user.audio` (16 kHz LPCM / OggOpus) по WebSocket.
-2. `SessionService` проверяет доступ, регистрирует новый `generation_id` и при перебивании отменяет предыдущую асинхронную задачу генерации.
-3. При необходимости `YandexSpeechKitSTTProvider` транскрибирует голос слушателя.
-4. `RAGService` ищет релевантные чанки только в проиндексированных материалах курса; при отсутствии совпадений контекст не подменяется выдумкой.
-5. `Orchestrator` через `YandexGPTProvider` (или `StubLLMProvider` в офлайн-режиме) формирует ответ ведущего с цитатами и проверяет честность отказа.
-6. `LearningPlanEngine` и `AssessmentService` обновляют прогресс плана занятия и при необходимости генерируют мини-проверку понимания (`/progress`, `/quiz`, `/quiz/answers`).
-7. `YandexSpeechKitTTSProvider` синтезирует аудио, а `AvatarEngine` и фронтенд `AvatarStage` синхронизируют позы ведущих (`.webp`-спрайты).
-8. Клиент игнорирует любые входящие WebSocket-события со старым `generation_id`.
+1. При голосовом вопросе `micRecorder.ts` записывает `16 kHz mono LPCM` (до 25 с), отправляет аудио на `POST /api/voice/transcribe` (`YandexSpeechKitSTTProvider`) и получает текст; при текстовом вопросе текст берётся напрямую.
+2. Клиент отправляет `user.text` или `user.audio.finish` по WebSocket.
+3. Обработчик `/api/sessions/{id}/ws` отменяет предыдущую `asyncio.Task` генерации и регистрирует новый `generation_id`.
+4. `RAGService` ищет чанки по `course_id`. Если ничего не найдено и уточнение не опирается на `last_context`, `Orchestrator` возвращает ответ `rag_guard` без вызова LLM и с пустыми цитатами.
+5. `Orchestrator` через `YandexGPTProvider` (или `StubLLMProvider` при ошибке / исчерпании бюджета `UsageGuard`) формирует ответ ведущего; при срабатывании `_is_refusal` цитаты принудительно очищаются.
+6. Фронтенд озвучивает текст через `POST /api/voice/synthesize` (`YandexSpeechKitTTSProvider`, MP3) и синхронизирует позы ведущих в `AvatarStage` (`.webp`-спрайты).
+7. При нажатии «Перебить» (`session.interrupt`) сервер отменяет `asyncio.Task`, а клиент обрывает `<audio>`, отменяет HTTP-синтез и игнорирует события с отменённым `generation_id`.
+8. `LearningPlanEngine` и `AssessmentService` обслуживают `/progress`, `/quiz`, `/quiz/answers` и при неверном ответе вставляют блок «Дополнительное объяснение».
 
 ## Границы модулей
 
-- `courses`: создание и публикация курсов, загрузка и индексация материалов (PDF/текст/таблицы).
-- `storage`: адаптер S3 (`S3ObjectStorage`) для Yandex Object Storage и опционального локального MinIO (`--profile local-s3`).
-- `sessions`: жизненный цикл учебной сессии, история реплик, перебивания и отмена задач.
-- `ai`: `Orchestrator`, `RAGService`, промпты ролей (`alexander.md`, `moderator.md`) и адаптеры LLM.
-- `learning` / `assessments`: `LearningPlanEngine` (адаптация тем) и `AssessmentService` (мини-квизы).
-- `voice` / `realtime`: SpeechKit STT/TTS провайдеры и WebSocket-протокол событий.
-- `avatars`: управление состояниями двух ведущих (`alexander` и `ekaterina`).
-- `monitoring`: `UsageGuard`, учёт квот, задержек и диагностика.
+- `courses`: создание курсов, загрузка материалов и индексация `MaterialIngestion` (`.pdf`, `.docx`, `.txt`, `.md`).
+- `storage`: адаптер S3 (`S3ObjectStorage`) для Yandex Object Storage и профиля `--profile local-s3` (MinIO).
+- `sessions`: состояние учебной сессии, история реплик, перебивания и отмена задач.
+- `ai`: `Orchestrator`, `RAGService`, ролевые промпты (`alexander.md`, `moderator.md`) и адаптеры провайдеров.
+- `learning` / `assessments`: `LearningPlanEngine` и `AssessmentService`.
+- `voice` / `realtime`: SpeechKit STT/TTS провайдеры (`VoiceService`) и модели WebSocket-событий (`ClientEvent`).
+- `avatars`: метаданные двух ведущих (`AVATARS`) и фронтенд-рендерер `AvatarStage`.
+- `monitoring`: `UsageGuard` и учёт расхода токенов.
