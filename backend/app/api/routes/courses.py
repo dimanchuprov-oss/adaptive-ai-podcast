@@ -94,13 +94,15 @@ async def upload_material(
             content,
             suffix,
         )
-    except ValueError as exc:
+    except Exception as exc:
         async with session_factory() as db:
             row = await db.get(DocumentRow, document_id)
             if row:
                 row.status = "failed"
                 await db.commit()
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if isinstance(exc, ValueError):
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        raise HTTPException(status_code=500, detail="Could not index uploaded document") from exc
     return {
         "id": document_id,
         "course_id": course_id,

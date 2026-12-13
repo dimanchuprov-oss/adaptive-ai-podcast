@@ -97,4 +97,4 @@ python -m app.storage.migrate_local
 
 Команда обновляет `documents.storage_path`, но намеренно оставляет локальные оригиналы для проверки и ручной очистки.
 
-Для внешнего S3-совместимого хранилища укажи его endpoint, bucket и ключи в `S3_*`. До получения AI-ключей разработка идёт с `stub`-провайдерами. Настоящие секреты не коммитятся.
+Для внешнего S3-совместимого хранилища (в том числе Yandex Object Storage) укажи его endpoint, уникальный bucket и статический ключ доступа в `S3_*` (для Yandex Object Storage: `S3_ENDPOINT=https://storage.yandexcloud.net`, `S3_REGION=ru-central1`, `S3_ADDRESSING_STYLE=path`). Локальный MinIO в `docker-compose.yml` вынесен в профиль `local-s3` (`docker compose --profile local-s3 up`). До получения AI-ключей разработка идёт с `stub`-провайдерами. Настоящие секреты не коммитятся.

@@ -17,17 +17,24 @@ class ObjectStorageError(RuntimeError):
 
 class S3ObjectStorage:
     def __init__(self, client: BaseClient | None = None) -> None:
-        self._client = client or boto3.client(
+        if client is not None:
+            self._client = client
+            return
+
+        config_kwargs: dict[str, Any] = {
+            "signature_version": "s3v4",
+            "s3": {"addressing_style": settings.s3_addressing_style},
+            "retries": {"mode": "standard", "max_attempts": 5},
+            "request_checksum_calculation": "when_required",
+            "response_checksum_validation": "when_required",
+        }
+        self._client = boto3.client(
             "s3",
-            endpoint_url=settings.s3_endpoint,
+            endpoint_url=settings.s3_endpoint.rstrip("/"),
             region_name=settings.s3_region,
             aws_access_key_id=settings.s3_access_key or None,
             aws_secret_access_key=settings.s3_secret_key or None,
-            config=Config(
-                signature_version="s3v4",
-                s3={"addressing_style": settings.s3_addressing_style},
-                retries={"mode": "standard", "max_attempts": 5},
-            ),
+            config=Config(**config_kwargs),
         )
 
     async def ensure_bucket(self) -> None:
@@ -49,7 +56,8 @@ class S3ObjectStorage:
 
         try:
             options: dict[str, Any] = {"Bucket": settings.s3_bucket}
-            if settings.s3_region != "us-east-1":
+            is_yandex = "storage.yandexcloud.net" in settings.s3_endpoint.lower()
+            if settings.s3_region != "us-east-1" and not is_yandex:
                 options["CreateBucketConfiguration"] = {
                     "LocationConstraint": settings.s3_region,
                 }

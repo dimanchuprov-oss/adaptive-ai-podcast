@@ -51,3 +51,28 @@ def test_stub_answers_with_only_the_retrieved_excerpt():
     assert excerpt in turn.text
     assert "Зимой проведем пилот" not in turn.text
     assert turn.citations == [{"source_id": "document-id", "locator": "страница 1"}]
+
+
+def test_relevant_excerpt_matches_russian_inflections():
+    document = (
+        "Алгоритм строит карту высот для процедурной генерации рельефа по графу. "
+        "Затем выполняется экспорт сетки."
+    )
+
+    score, excerpt = _relevant_excerpt("Расскажи про процедурную генерацию рельефу?", document)
+
+    assert score > 0
+    assert excerpt.startswith("Алгоритм строит карту высот")
+    assert "экспорт сетки" not in excerpt
+
+
+def test_relevant_excerpt_rejects_single_common_word_on_offtopic_query():
+    document = "Наша математическая модель описывает построение рельефа по графу."
+
+    score, excerpt = _relevant_excerpt(
+        "Какая модель смартфона лучше подходит для съёмки ночью?",
+        document,
+    )
+
+    assert score == 0.0
+    assert excerpt == ""

@@ -1,0 +1,126 @@
+from fastapi.testclient import TestClient
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+from app.ai.providers.stub import StubLLMProvider
+from app.ai.rag import service as rag_service_mod
+from app.api.routes import courses as courses_route
+from app.api.routes import sessions as sessions_route
+from app.core.config import settings
+from app.courses import ingestion as ingestion_mod
+from app.courses import service as course_service_mod
+from app.db import session as db_session
+from app.main import app
+from app.sessions import service as session_service_mod
+from app.sessions.service import SessionService
+
+
+class InMemoryObjectStorage:
+    def __init__(self) -> None:
+        self.objects: dict[str, bytes] = {}
+
+    async def ensure_bucket(self) -> None:
+        return None
+
+    async def upload(self, key: str, content: bytes, content_type: str) -> None:
+        del content_type
+        self.objects[key] = content
+
+    async def delete(self, key: str) -> None:
+        self.objects.pop(key, None)
+
+
+def test_end_to_end_course_upload_session_ws_interrupt_and_quiz(monkeypatch, tmp_path):
+    db_url = f"sqlite+aiosqlite:///{tmp_path / 'e2e.db'}"
+    test_engine = create_async_engine(db_url, future=True)
+    test_factory = async_sessionmaker(test_engine, expire_on_commit=False, class_=AsyncSession)
+    fake_store = InMemoryObjectStorage()
+
+    monkeypatch.setattr(settings, "database_url", db_url)
+    monkeypatch.setattr(db_session, "engine", test_engine)
+    monkeypatch.setattr(db_session, "session_factory", test_factory)
+    monkeypatch.setattr(courses_route, "session_factory", test_factory)
+    monkeypatch.setattr(course_service_mod, "session_factory", test_factory)
+    monkeypatch.setattr(ingestion_mod, "session_factory", test_factory)
+    monkeypatch.setattr(rag_service_mod, "session_factory", test_factory)
+    monkeypatch.setattr(session_service_mod, "session_factory", test_factory)
+    monkeypatch.setattr(courses_route, "object_storage", fake_store)
+    monkeypatch.setattr("app.main.object_storage", fake_store)
+
+    fresh_session_service = SessionService()
+    fresh_session_service._orchestrator.llm = StubLLMProvider()
+    monkeypatch.setattr(sessions_route, "service", fresh_session_service)
+
+    with TestClient(app) as client:
+        assert client.get("/health").json()["status"] == "ok"
+
+        created = client.post("/api/courses", json={
+            "title": "Графы и рельеф",
+            "description": "Тестовый курс",
+            "category": "Разработка",
+        })
+        assert created.status_code == 200
+        course_id = created.json()["id"]
+
+        uploaded = client.post(
+            f"/api/courses/{course_id}/materials",
+            files={"file": ("notes.txt", "Трёхцветный граф задаёт рельеф карты высот.".encode(), "text/plain")},
+        )
+        assert uploaded.status_code == 200
+        assert uploaded.json()["chunks"] == 1
+        assert len(fake_store.objects) == 1
+
+        session_resp = client.post("/api/sessions", json={"course_id": course_id})
+        assert session_resp.status_code == 200
+        session_id = session_resp.json()["id"]
+
+        with client.websocket_connect("/api/sessions/missing-session/ws") as bad_ws:
+            err = bad_ws.receive_json()
+            assert err["type"] == "session.error"
+
+        with client.websocket_connect(f"/api/sessions/{session_id}/ws") as ws:
+            connected = ws.receive_json()
+            assert connected["type"] == "session.state"
+            assert connected["payload"]["status"] == "connected"
+
+            ws.send_json({
+                "type": "user.text",
+                "session_id": session_id,
+                "payload": {"text": "Что задаёт трёхцветный граф?"},
+            })
+            thinking = ws.receive_json()
+            assert thinking["type"] == "session.state"
+            assert thinking["payload"]["status"] == "thinking"
+            gen_id = thinking["generation_id"]
+
+            reply = ws.receive_json()
+            assert reply["type"] == "assistant.text.completed"
+            assert reply["generation_id"] == gen_id
+            assert reply["payload"]["speaker_id"] == "alexander"
+            assert reply["payload"]["citations"][0]["filename"] == "notes.txt"
+
+            ws.send_json({
+                "type": "session.interrupt",
+                "session_id": session_id,
+                "generation_id": gen_id,
+                "payload": {},
+            })
+            interrupted = ws.receive_json()
+            assert interrupted["type"] == "session.interrupted"
+            assert interrupted["generation_id"] == gen_id
+
+            ws.send_json({"type": "session.pause", "session_id": session_id, "payload": {}})
+            paused = ws.receive_json()
+            assert paused["payload"]["status"] == "paused"
+
+        quiz = client.get(f"/api/sessions/{session_id}/quiz").json()
+        assert quiz["block_id"] == "intro"
+
+        answer_res = client.post(
+            f"/api/sessions/{session_id}/quiz/answers",
+            json={"question_id": quiz["id"], "answer": "Всё понятно, готов(а) двигаться дальше"},
+        ).json()
+        assert answer_res["assessment"]["correct"] is True
+        assert answer_res["plan"]["progress_percent"] > 0
+
+        progress = client.get(f"/api/sessions/{session_id}/progress").json()
+        assert progress["progress_percent"] == answer_res["plan"]["progress_percent"]
