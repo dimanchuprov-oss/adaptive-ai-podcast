@@ -38,6 +38,7 @@ export default function HomePage() {
   const [newCategory, setNewCategory] = useState<CourseCategory>("Разработка");
   const [createError, setCreateError] = useState("");
   const [courseNotice, setCourseNotice] = useState("");
+  const [isCreating, setIsCreating] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -59,7 +60,9 @@ export default function HomePage() {
   }, []);
 
   async function createCourse() {
+    if (isCreating) return;
     setCreateError("");
+    setIsCreating(true);
     try {
       const response = await fetch("/api/courses", {
         method: "POST",
@@ -68,7 +71,7 @@ export default function HomePage() {
       });
       if (!response.ok) throw new Error("Не удалось создать курс");
       const course = await response.json() as { id: string; title: string; description: string; category: CourseCategory };
-      setBackendCourses((current) => [...current, {
+      setBackendCourses((current) => [{
         id: course.id,
         title: course.title,
         category: course.category,
@@ -76,8 +79,7 @@ export default function HomePage() {
         duration: "18 ч",
         price: "0",
         image: "https://images.unsplash.com/photo-1533134486753-c833f0ed4866?auto=format&fit=crop&w=900&q=85",
-      }]);
-      setShowCreate(false);
+      }, ...current]);
       setCourseNotice("");
       const file = fileInputRef.current?.files?.[0];
       if (file) {
@@ -94,8 +96,14 @@ export default function HomePage() {
           setCourseNotice(`Курс создан, но ${detail}`);
         }
       }
+      if (fileInputRef.current) {
+        fileInputRef.current.value = "";
+      }
+      setShowCreate(false);
     } catch (error) {
       setCreateError(error instanceof Error ? error.message : "Не удалось создать курс");
+    } finally {
+      setIsCreating(false);
     }
   }
 
@@ -148,7 +156,7 @@ export default function HomePage() {
               <span className="eyebrow">Продолжите обучение</span>
               <h1>Осваивайте новое каждый день</h1>
               <p>Короткие занятия с двумя ведущими адаптируются под ваш темп и уровень понимания.</p>
-              <button className="primary-button" onClick={() => openCourse(courses[0])}>
+              <button className="primary-button" onClick={() => openCourse(courseCatalog[0])}>
                 Продолжить <ArrowUpRight size={17} />
               </button>
             </div>
@@ -183,8 +191,8 @@ export default function HomePage() {
               <h2>Популярное на этой неделе</h2>
               <button className="icon-button small" aria-label="Другие действия"><LayoutGrid size={16} /></button>
             </div>
-            {courses.slice(0, 3).map((course) => (
-              <button className="popular-row" key={course.title} onClick={() => openCourse(course)}>
+            {courseCatalog.slice(0, 3).map((course) => (
+              <button className="popular-row" key={course.id || course.title} onClick={() => openCourse(course)}>
                 <span className="popular-icon"><BookOpen size={16} /></span>
                 <span><strong>{course.title}</strong><small>{course.category}</small></span>
                 <ArrowUpRight size={16} />
@@ -218,7 +226,7 @@ export default function HomePage() {
           {courseNotice && <p className="course-notice" role="alert">{courseNotice}</p>}
           <div className="course-grid">
             {filteredCourses.map((course) => (
-              <article className="course-card" key={course.title}>
+              <article className="course-card" key={course.id || course.title}>
                 <button className="course-image" onClick={() => openCourse(course)} aria-label={`Открыть ${course.title}`}>
                   <img src={course.image} alt="" />
                   <span className="course-category">{course.category}</span>
@@ -241,7 +249,7 @@ export default function HomePage() {
         </section>
       </div>
       {showCreate && (
-        <div className="modal-backdrop" role="presentation" onMouseDown={() => setShowCreate(false)}>
+        <div className="modal-backdrop" role="presentation" onMouseDown={() => !isCreating && setShowCreate(false)}>
           <section className="create-modal" role="dialog" aria-modal="true" aria-label="Создание курса" onMouseDown={(event) => event.stopPropagation()}>
             <span className="eyebrow">Новый курс</span>
             <h2>Добавить курс</h2>
@@ -257,7 +265,7 @@ export default function HomePage() {
             </label>
             <label>Учебный материал<input ref={fileInputRef} type="file" accept=".docx,.pdf,.txt,.md" /></label>
             {createError && <p role="alert">{createError}</p>}
-            <div className="modal-actions"><button onClick={() => setShowCreate(false)}>Отмена</button><button className="primary-button" onClick={createCourse}>Создать курс</button></div>
+            <div className="modal-actions"><button disabled={isCreating} onClick={() => setShowCreate(false)}>Отмена</button><button className="primary-button" disabled={isCreating} onClick={createCourse}>{isCreating ? "Создание…" : "Создать курс"}</button></div>
           </section>
         </div>
       )}

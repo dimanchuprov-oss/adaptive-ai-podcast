@@ -1,0 +1,153 @@
+import asyncio
+import shutil
+
+import httpx
+import pytest
+
+from app.ai.providers.yandex import YandexGPTProvider, YandexSpeechKitTTSProvider
+
+
+class FakeResponse:
+    def __init__(self, json_data: dict | None = None, content: bytes = b"", status_code: int = 200) -> None:
+        self._json = json_data or {}
+        self.content = content
+        self.status_code = status_code
+
+    def raise_for_status(self) -> None:
+        if self.status_code >= 400:
+            request = httpx.Request("POST", "https://example.test")
+            response = httpx.Response(self.status_code, request=request)
+            raise httpx.HTTPStatusError("HTTP error", request=request, response=response)
+
+    def json(self) -> dict:
+        return self._json
+
+
+def test_yandex_gpt_formats_context_history_and_parses_usage(monkeypatch):
+    captured: dict = {}
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs) -> None:
+            del args, kwargs
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args) -> None:
+            del args
+
+        async def post(self, url: str, headers: dict, json: dict) -> FakeResponse:
+            captured["url"] = url
+            captured["headers"] = headers
+            captured["json"] = json
+            return FakeResponse(json_data={
+                "result": {
+                    "alternatives": [{"message": {"text": "Граф задаёт высоты и русла."}}],
+                    "usage": {"totalTokens": "145"},
+                },
+            })
+
+    monkeypatch.setattr(httpx, "AsyncClient", FakeClient)
+
+    provider = YandexGPTProvider(api_key="test-key", folder_id="folder-123")
+    turn = asyncio.run(provider.generate(
+        prompt="Как работает граф?",
+        context=[
+            {
+                "source_id": "doc-1",
+                "filename": "notes.docx",
+                "locator": "документ",
+                "text": "Краткая выдержка",
+                "context_text": "Полный фрагмент про граф высот.",
+            },
+            {
+                "source_id": "doc-1",
+                "filename": "notes.docx",
+                "locator": "документ",
+                "text": "Краткая выдержка",
+                "context_text": "Полный фрагмент про граф высот.",
+            },
+        ],
+        speaker_id="alexander",
+        history=[{"role": "user", "text": "Привет"}, {"role": "assistant", "text": "Здравствуйте"}],
+        presenter_prompt="# Александр\nРоль: эксперт.",
+        course_title="Рельеф",
+    ))
+
+    assert captured["headers"]["Authorization"] == "Api-Key test-key"
+    assert captured["headers"]["x-folder-id"] == "folder-123"
+    assert captured["json"]["modelUri"] == "gpt://folder-123/yandexgpt/latest"
+    system_prompt = captured["json"]["messages"][0]["text"]
+    assert "[Источник 1 | notes.docx | документ]" in system_prompt
+    assert "Полный фрагмент про граф высот." in system_prompt
+    assert "{'source_id'" not in system_prompt
+    assert len(captured["json"]["messages"]) == 4
+    assert turn.text == "Граф задаёт высоты и русла."
+    assert turn.tokens_used == 145
+    assert turn.provider == "yandex"
+    assert len(turn.citations) == 1
+    assert turn.citations[0]["filename"] == "notes.docx"
+
+
+def test_yandex_tts_requests_mp3_and_handles_missing_say_in_linux(monkeypatch):
+    captured: dict = {}
+
+    class FailingClient:
+        def __init__(self, *args, **kwargs) -> None:
+            del args, kwargs
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args) -> None:
+            del args
+
+        async def post(self, url: str, headers: dict, data: dict) -> FakeResponse:
+            captured["url"] = url
+            captured["headers"] = headers
+            captured["data"] = data
+            return FakeResponse(status_code=403)
+
+    monkeypatch.setattr(httpx, "AsyncClient", FailingClient)
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+
+    provider = YandexSpeechKitTTSProvider(api_key="test-key", folder_id="folder-123")
+    with pytest.raises(RuntimeError, match="Yandex TTS недоступен"):
+        asyncio.run(provider.synthesize("Привет, слушатель!", "filipp"))
+
+    assert captured["data"]["format"] == "mp3"
+    assert captured["data"]["voice"] == "filipp"
+
+
+def test_yandex_gpt_clears_citations_when_reply_is_refusal(monkeypatch):
+    class RefusalClient:
+        def __init__(self, *args, **kwargs) -> None:
+            del args, kwargs
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args) -> None:
+            del args
+
+        async def post(self, url: str, headers: dict, json: dict) -> FakeResponse:
+            del url, headers, json
+            return FakeResponse(json_data={
+                "result": {
+                    "alternatives": [{
+                        "message": {"text": "В приведенных фрагментах недостаточно данных для ответа на этот вопрос."},
+                    }],
+                    "usage": {"totalTokens": "30"},
+                },
+            })
+
+    monkeypatch.setattr(httpx, "AsyncClient", RefusalClient)
+    provider = YandexGPTProvider(api_key="test-key", folder_id="folder-123")
+    turn = asyncio.run(provider.generate(
+        prompt="Какой смартфон лучше?",
+        context=[{"source_id": "doc-1", "locator": "страница 1", "text": "Модель рельефа"}],
+        speaker_id="alexander",
+    ))
+
+    assert turn.citations == []
+    assert turn.emotion == "serious"

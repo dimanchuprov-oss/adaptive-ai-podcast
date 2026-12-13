@@ -1,20 +1,75 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, Mic, Pause, Play, RotateCcw } from "lucide-react";
+import { KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
+import { ArrowLeft, BookOpen, CheckCircle2, Mic, Pause, Play, RotateCcw, Send, Square } from "lucide-react";
+import { RecorderHandle, startMicRecording } from "../../audio-engine/micRecorder";
 import { AvatarStage } from "../../avatar-engine/AvatarStage";
 import { sessionApi } from "../../services/sessionApi";
 
-export function SessionPanel({ courseId, courseTitle, onBack }: { courseId: string; courseTitle: string; onBack: () => void }) {
+type Citation = {
+  source_id: string;
+  locator: string;
+  filename?: string;
+  excerpt?: string;
+};
+
+type PlanBlock = {
+  id: string;
+  title: string;
+  status: string;
+  reason?: string;
+};
+
+type QuizQuestion = {
+  id: string;
+  block_id: string;
+  text: string;
+  options: string[];
+};
+
+const STATE_LABELS: Record<string, string> = {
+  connected: "Готово · можно задавать вопросы",
+  listening: "Слушаю… нажмите «Стоп», чтобы отправить",
+  thinking: "Ведущий подбирает ответ по материалам…",
+  active: "Занятие продолжается",
+  paused: "Пауза",
+  interrupted: "Ответ прерван",
+};
+
+export function SessionPanel({
+  courseId,
+  courseTitle,
+  onBack,
+}: {
+  courseId: string;
+  courseTitle: string;
+  onBack: () => void;
+}) {
   const [question, setQuestion] = useState("");
   const [sessionId, setSessionId] = useState("");
   const [answer, setAnswer] = useState("");
+  const [citations, setCitations] = useState<Citation[]>([]);
+  const [expandedCitation, setExpandedCitation] = useState<number | null>(null);
+  const [planBlocks, setPlanBlocks] = useState<PlanBlock[]>([]);
+  const [progressPercent, setProgressPercent] = useState(0);
+  const [quiz, setQuiz] = useState<QuizQuestion | null>(null);
+  const [isQuizBusy, setIsQuizBusy] = useState(false);
+  const [isRecording, setIsRecording] = useState(false);
+  const [isTranscribing, setIsTranscribing] = useState(false);
   const [status, setStatus] = useState("Подключение к сессии…");
-  const [activeSpeaker, setActiveSpeaker] = useState("ekaterina");
+  const [sessionState, setSessionState] = useState("connected");
+  const [activeSpeaker, setActiveSpeaker] = useState("alexander");
+  const [emotion, setEmotion] = useState("neutral");
   const [isSpeaking, setIsSpeaking] = useState(false);
+
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const audioUrlRef = useRef<string | null>(null);
   const speechTimeoutRef = useRef<number | null>(null);
+  const recorderRef = useRef<RecorderHandle | null>(null);
+  const isRecordingRef = useRef(false);
+  const voiceRequestIdRef = useRef(0);
+  const utteranceCounterRef = useRef(0);
+  const mountedRef = useRef(true);
 
   const clearSpeechTimeout = useCallback(() => {
     if (speechTimeoutRef.current !== null) {
@@ -23,99 +78,367 @@ export function SessionPanel({ courseId, courseTitle, onBack }: { courseId: stri
     }
   }, []);
 
-  useEffect(() => {
-    let cancelled = false;
-    sessionApi.start(courseId, (event) => {
-      if (cancelled) return;
-      if (event.type === "assistant.text.completed") {
-        const text = String((event.payload as Record<string, unknown>)?.text ?? "");
-        setAnswer(text);
-        setStatus("Ответ готов");
-        clearSpeechTimeout();
-        setIsSpeaking(true);
-        speechTimeoutRef.current = window.setTimeout(() => {
-          setIsSpeaking(false);
-          speechTimeoutRef.current = null;
-        }, Math.min(14000, Math.max(3200, text.length * 42)));
-        const speakerId = String((event.payload as Record<string, unknown>)?.speaker_id ?? "ekaterina");
-        setActiveSpeaker(speakerId);
-        fetch("/api/voice/synthesize", {
-          method: "POST",
-          headers: { "Content-Type": "application/x-www-form-urlencoded" },
-          body: new URLSearchParams({ text, voice_id: event.payload && typeof event.payload === "object" && (event.payload as Record<string, unknown>).speaker_id === "alexander" ? "filipp" : "alena" }),
-        }).then((response) => response.blob()).then((blob) => {
-          const url = URL.createObjectURL(blob);
-          const audio = new Audio(url);
-          audioRef.current?.pause();
-          if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
-          audioRef.current = audio;
-          audioUrlRef.current = url;
-          audio.onplay = () => {
-            clearSpeechTimeout();
-            setIsSpeaking(true);
-          };
-          audio.onended = () => {
-            clearSpeechTimeout();
+  const stopPlayback = useCallback(() => {
+    utteranceCounterRef.current += 1;
+    clearSpeechTimeout();
+    if (audioRef.current) {
+      audioRef.current.onplay = null;
+      audioRef.current.onended = null;
+      audioRef.current.onerror = null;
+      audioRef.current.pause();
+      audioRef.current = null;
+    }
+    if (audioUrlRef.current) {
+      URL.revokeObjectURL(audioUrlRef.current);
+      audioUrlRef.current = null;
+    }
+    setIsSpeaking(false);
+  }, [clearSpeechTimeout]);
+
+  const speakUtterance = useCallback((
+    text: string,
+    speakerId: string,
+    nextEmotion: string,
+    isFallback = false,
+  ) => {
+    stopPlayback();
+    const utteranceId = utteranceCounterRef.current;
+
+    setAnswer(text);
+    setActiveSpeaker(speakerId);
+    setEmotion(nextEmotion);
+    setSessionState("active");
+    setStatus(isFallback ? "Ответ готов (резервный режим)" : "Ответ готов");
+
+    const voiceId = speakerId === "alexander" ? "filipp" : "alena";
+    setIsSpeaking(true);
+    speechTimeoutRef.current = window.setTimeout(() => {
+      if (utteranceCounterRef.current === utteranceId) {
+        setIsSpeaking(false);
+        speechTimeoutRef.current = null;
+      }
+    }, Math.min(12000, Math.max(2400, text.length * 36)));
+
+    fetch("/api/voice/synthesize", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ text, voice_id: voiceId }),
+    })
+      .then(async (response) => {
+        if (!response.ok) throw new Error("TTS unavailable");
+        return response.blob();
+      })
+      .then((blob) => {
+        if (!mountedRef.current || utteranceCounterRef.current !== utteranceId) {
+          return;
+        }
+        if (blob.size === 0) {
+          clearSpeechTimeout();
+          speechTimeoutRef.current = window.setTimeout(() => {
+            if (utteranceCounterRef.current === utteranceId) {
+              setIsSpeaking(false);
+              speechTimeoutRef.current = null;
+            }
+          }, Math.min(4800, Math.max(1800, text.length * 24)));
+          return;
+        }
+
+        const url = URL.createObjectURL(blob);
+        const audio = new Audio(url);
+        audioRef.current = audio;
+        audioUrlRef.current = url;
+
+        const cleanupAudio = () => {
+          if (audioRef.current === audio) audioRef.current = null;
+          if (audioUrlRef.current === url) audioUrlRef.current = null;
+          URL.revokeObjectURL(url);
+        };
+
+        audio.onplay = () => {
+          if (utteranceCounterRef.current !== utteranceId) {
+            audio.pause();
+            cleanupAudio();
+            return;
+          }
+          clearSpeechTimeout();
+          setIsSpeaking(true);
+        };
+        audio.onended = () => {
+          clearSpeechTimeout();
+          if (utteranceCounterRef.current === utteranceId) setIsSpeaking(false);
+          cleanupAudio();
+        };
+        audio.onerror = () => {
+          clearSpeechTimeout();
+          if (utteranceCounterRef.current === utteranceId) {
             setIsSpeaking(false);
-            if (audioRef.current === audio) {
-              audioRef.current = null;
-              audioUrlRef.current = null;
-            }
-            URL.revokeObjectURL(url);
-          };
-          audio.onerror = () => {
-            if (audioRef.current === audio) {
-              audioRef.current = null;
-              audioUrlRef.current = null;
-            }
-            URL.revokeObjectURL(url);
-          };
-          void audio.play().catch(() => {
-            setStatus("Ответ готов · озвучивание недоступно");
-            if (audioRef.current === audio) {
-              audioRef.current = null;
-              audioUrlRef.current = null;
-            }
-            URL.revokeObjectURL(url);
-          });
-        }).catch(() => {
-          setStatus("Ответ готов · озвучивание недоступно");
+            setStatus("Ответ готов · ошибка воспроизведения");
+          }
+          cleanupAudio();
+        };
+
+        void audio.play().catch(() => {
+          clearSpeechTimeout();
+          if (utteranceCounterRef.current === utteranceId) {
+            setIsSpeaking(false);
+            setStatus("Ответ готов · озвучивание заблокировано браузером");
+          }
+          cleanupAudio();
         });
-      } else if (event.type === "session.interrupted") {
-        audioRef.current?.pause();
-        audioRef.current = null;
-        if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
-        audioUrlRef.current = null;
+      })
+      .catch(() => {
+        if (!mountedRef.current || utteranceCounterRef.current !== utteranceId) return;
         clearSpeechTimeout();
         setIsSpeaking(false);
+        setStatus(isFallback ? "Ответ готов (резервный режим) · без озвучки" : "Ответ готов · озвучивание недоступно");
+      });
+  }, [clearSpeechTimeout, stopPlayback]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    let cancelled = false;
+
+    sessionApi.start(courseId, (event) => {
+      if (cancelled) return;
+      const payload = (event.payload ?? {}) as Record<string, unknown>;
+
+      if (event.type === "assistant.text.completed") {
+        const text = String(payload.text ?? "");
+        const speakerId = String(payload.speaker_id ?? "alexander");
+        const nextEmotion = String(payload.emotion ?? "speaking");
+        const isFallback = Boolean(payload.fallback);
+        const rawCitations = Array.isArray(payload.citations) ? (payload.citations as Citation[]) : [];
+
+        setCitations(rawCitations);
+        setExpandedCitation(null);
+        setQuiz(null);
+        speakUtterance(text, speakerId, nextEmotion, isFallback);
+      } else if (event.type === "session.interrupted") {
+        if (isRecordingRef.current) {
+          return;
+        }
+        stopPlayback();
+        setSessionState("interrupted");
         setStatus("Ответ прерван");
+      } else if (event.type === "session.error") {
+        stopPlayback();
+        setSessionState("error");
+        setStatus(String(payload.detail ?? "Ошибка соединения с сессией"));
       } else if (event.type === "session.state") {
-        setStatus(String((event.payload as Record<string, unknown>)?.status ?? "Готово"));
+        const nextState = String(payload.status ?? "active");
+        if (nextState === "thinking") {
+          stopPlayback();
+          setActiveSpeaker((prev) => prev || "alexander");
+        } else if (nextState === "paused") {
+          clearSpeechTimeout();
+          audioRef.current?.pause();
+          setIsSpeaking(false);
+        }
+        setSessionState(nextState);
+        setStatus(STATE_LABELS[nextState] ?? nextState);
       }
     }).then((id) => {
+      if (cancelled) return;
+      setSessionId(id);
+      setSessionState("connected");
+      setStatus(STATE_LABELS.connected);
+      void sessionApi.getProgress(id).then((progress) => {
+        if (!cancelled) {
+          setPlanBlocks(progress.blocks);
+          setProgressPercent(progress.progress_percent);
+        }
+      }).catch(() => undefined);
+    }).catch((error: Error) => {
       if (!cancelled) {
-        setSessionId(id);
-        setStatus("Готово");
+        setSessionState("error");
+        setStatus(error.message);
       }
-    }).catch((error: Error) => setStatus(error.message));
+    });
 
     return () => {
+      mountedRef.current = false;
       cancelled = true;
-      audioRef.current?.pause();
-      audioRef.current = null;
-      if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
-      audioUrlRef.current = null;
-      clearSpeechTimeout();
+      isRecordingRef.current = false;
+      voiceRequestIdRef.current += 1;
+      recorderRef.current?.cancel();
+      recorderRef.current = null;
+      stopPlayback();
       sessionApi.disconnect();
     };
-  }, [clearSpeechTimeout, courseId]);
+  }, [clearSpeechTimeout, courseId, speakUtterance, stopPlayback]);
 
   function ask() {
-    if (!sessionId || !question.trim()) return;
+    const trimmed = question.trim();
+    if (!sessionId || !trimmed) return;
+    stopPlayback();
+    setQuiz(null);
+    if (!sessionApi.sendText(sessionId, trimmed)) {
+      setSessionState("error");
+      setStatus("Соединение с сессией потеряно — откройте курс заново");
+      return;
+    }
+    setSessionState("thinking");
     setStatus("Отправляем вопрос…");
-    sessionApi.sendText(sessionId, question.trim());
     setQuestion("");
   }
+
+  function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      ask();
+    }
+  }
+
+  const stopAndTranscribeVoice = useCallback(async () => {
+    const handle = recorderRef.current;
+    recorderRef.current = null;
+    isRecordingRef.current = false;
+    setIsRecording(false);
+    if (!handle || !sessionId) return;
+
+    const requestId = ++voiceRequestIdRef.current;
+    setIsTranscribing(true);
+    setSessionState("thinking");
+    setStatus("Распознаём голосовой вопрос…");
+    try {
+      const recorded = await handle.stop();
+      if (!mountedRef.current || voiceRequestIdRef.current !== requestId) return;
+      const form = new FormData();
+      form.append("audio", recorded.blob, recorded.filename);
+      const response = await fetch("/api/voice/transcribe", { method: "POST", body: form });
+      if (!mountedRef.current || voiceRequestIdRef.current !== requestId) return;
+      if (!response.ok) {
+        throw new Error("Сервис распознавания речи недоступен");
+      }
+      const data = await response.json() as { text?: string };
+      if (!mountedRef.current || voiceRequestIdRef.current !== requestId) return;
+      const recognized = (data.text ?? "").trim();
+      if (!recognized) {
+        setSessionState("active");
+        setStatus("Речь не распознана, попробуйте ещё раз");
+        return;
+      }
+      setStatus(`Распознано: «${recognized}»`);
+      if (!sessionApi.sendAudioText(sessionId, recognized)) {
+        setSessionState("error");
+        setStatus("Соединение с сессией потеряно — откройте курс заново");
+      }
+    } catch (error) {
+      if (!mountedRef.current || voiceRequestIdRef.current !== requestId) return;
+      setSessionState("active");
+      setStatus(error instanceof Error ? error.message : "Не удалось распознать голос");
+    } finally {
+      if (voiceRequestIdRef.current === requestId) {
+        setIsTranscribing(false);
+      }
+    }
+  }, [sessionId]);
+
+  async function handleVoiceToggle() {
+    if (!sessionId || isTranscribing) return;
+
+    if (!isRecordingRef.current) {
+      if (isSpeaking || sessionState === "thinking") {
+        stopPlayback();
+        sessionApi.interrupt(sessionId);
+      }
+      setQuiz(null);
+      try {
+        isRecordingRef.current = true;
+        const handle = await startMicRecording(() => {
+          if (isRecordingRef.current) {
+            void stopAndTranscribeVoice();
+          }
+        }, 25000);
+        if (!mountedRef.current || !isRecordingRef.current) {
+          handle.cancel();
+          return;
+        }
+        recorderRef.current = handle;
+        setIsRecording(true);
+        setSessionState("listening");
+        setStatus(STATE_LABELS.listening);
+      } catch (error) {
+        isRecordingRef.current = false;
+        setSessionState("active");
+        setStatus(error instanceof Error ? error.message : "Нет доступа к микрофону");
+      }
+      return;
+    }
+
+    await stopAndTranscribeVoice();
+  }
+
+  async function handleOpenQuiz() {
+    if (!sessionId || isQuizBusy) return;
+    setIsQuizBusy(true);
+    try {
+      const next = await sessionApi.getQuiz(sessionId);
+      setQuiz(next);
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "Не удалось загрузить мини-тест");
+    } finally {
+      setIsQuizBusy(false);
+    }
+  }
+
+  async function handleSubmitQuiz(option: string) {
+    if (!sessionId || !quiz || isQuizBusy) return;
+    setIsQuizBusy(true);
+    try {
+      const result = await sessionApi.submitQuizAnswer(sessionId, quiz.id, option);
+      setPlanBlocks(result.plan.blocks);
+      setProgressPercent(result.plan.progress_percent);
+      setCitations([]);
+      setQuiz(null);
+      speakUtterance(
+        result.assistant_reply.text,
+        result.assistant_reply.speaker_id,
+        result.assistant_reply.emotion,
+      );
+      setStatus(result.assessment.feedback);
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "Не удалось проверить ответ");
+    } finally {
+      setIsQuizBusy(false);
+    }
+  }
+
+  function handleInterrupt() {
+    if (!sessionId) return;
+    voiceRequestIdRef.current += 1;
+    setIsTranscribing(false);
+    if (isRecordingRef.current) {
+      isRecordingRef.current = false;
+      recorderRef.current?.cancel();
+      recorderRef.current = null;
+      setIsRecording(false);
+    }
+    stopPlayback();
+    setSessionState("interrupted");
+    setStatus("Прерываем ответ…");
+    sessionApi.interrupt(sessionId);
+  }
+
+  function handlePause() {
+    if (!sessionId) return;
+    clearSpeechTimeout();
+    audioRef.current?.pause();
+    setIsSpeaking(false);
+    sessionApi.pause(sessionId);
+  }
+
+  function handleResume() {
+    if (!sessionId) return;
+    if (audioRef.current && audioRef.current.paused && !audioRef.current.ended) {
+      void audioRef.current.play().catch(() => {
+        setIsSpeaking(false);
+      });
+    }
+    sessionApi.resume(sessionId);
+  }
+
+  const activeBlock = planBlocks.find((block) => block.status === "active");
 
   return (
     <main className="session-shell">
@@ -127,34 +450,127 @@ export function SessionPanel({ courseId, courseTitle, onBack }: { courseId: stri
       <section className="session-stage">
         <div className="stage-head">
           <div><span className="live-dot" /> {status}</div>
-          <div className="stage-progress"><span /><span /><span className="done" /></div>
+          <div className="stage-progress-wrap">
+            {activeBlock && <span className="progress-block-title">{activeBlock.title}</span>}
+            <div className="stage-progress" aria-label={`Прогресс ${progressPercent}%`}>
+              {(planBlocks.length ? planBlocks : [
+                { id: "1", title: "1", status: "active" },
+                { id: "2", title: "2", status: "pending" },
+                { id: "3", title: "3", status: "pending" },
+              ]).map((block) => (
+                <span
+                  key={block.id}
+                  title={`${block.title} (${block.status})`}
+                  className={
+                    block.status === "completed"
+                      ? "done"
+                      : block.status === "active"
+                        ? "current"
+                        : ""
+                  }
+                />
+              ))}
+            </div>
+            <span className="progress-pct">{progressPercent}%</span>
+          </div>
         </div>
 
         <div className="presenters">
-          <div className="presenter active">
-            <AvatarStage speakerId="ekaterina" speaking={isSpeaking && activeSpeaker === "ekaterina"} />
+          <div className={`presenter${activeSpeaker === "ekaterina" ? " active" : ""}`}>
+            <AvatarStage
+              speakerId="ekaterina"
+              speaking={isSpeaking && activeSpeaker === "ekaterina"}
+              emotion={activeSpeaker === "ekaterina" ? emotion : "neutral"}
+              sessionState={sessionState}
+              isActiveSpeaker={activeSpeaker === "ekaterina"}
+            />
             <strong>Екатерина</strong><small>Модератор</small>
           </div>
           <div className="session-dialog">
             <span className="dialog-label">Текущая тема</span>
             <h1>{courseTitle}</h1>
             {answer ? <p>{answer}</p> : <p>Разберём ключевые идеи занятия и сразу проверим понимание.</p>}
+
+            {quiz && (
+              <div className="quiz-card" role="region" aria-label="Мини-тест понимания">
+                <strong>{quiz.text}</strong>
+                <div className="quiz-options">
+                  {quiz.options.map((option) => (
+                    <button
+                      key={option}
+                      type="button"
+                      className="quiz-option"
+                      disabled={isQuizBusy}
+                      onClick={() => void handleSubmitQuiz(option)}
+                    >
+                      {option}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {citations.length > 0 && (
+              <div className="session-citations" aria-label="Источники ответа">
+                <div className="citation-chips">
+                  {citations.map((item, index) => (
+                    <button
+                      key={`${item.source_id}-${item.locator}-${index}`}
+                      type="button"
+                      className={`citation-chip${expandedCitation === index ? " selected" : ""}`}
+                      onClick={() => setExpandedCitation(expandedCitation === index ? null : index)}
+                    >
+                      <BookOpen size={13} />
+                      <span>{item.filename || "Материал курса"} · {item.locator}</span>
+                    </button>
+                  ))}
+                </div>
+                {expandedCitation !== null && citations[expandedCitation]?.excerpt && (
+                  <div className="citation-excerpt">
+                    {citations[expandedCitation].excerpt}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
-          <div className="presenter">
-            <AvatarStage speakerId="alexander" speaking={isSpeaking && activeSpeaker === "alexander"} />
+          <div className={`presenter${activeSpeaker === "alexander" ? " active" : ""}`}>
+            <AvatarStage
+              speakerId="alexander"
+              speaking={isSpeaking && activeSpeaker === "alexander"}
+              emotion={activeSpeaker === "alexander" ? emotion : "neutral"}
+              sessionState={sessionState}
+              isActiveSpeaker={activeSpeaker === "alexander"}
+            />
             <strong>Александр</strong><small>Эксперт</small>
           </div>
         </div>
 
         <div className="session-controls">
-          <button className="round-control" onClick={() => sessionApi.interrupt(sessionId)} disabled={!sessionId} aria-label="Перебить"><RotateCcw size={18} /></button>
-          <button className="round-control" onClick={() => sessionApi.pause(sessionId)} disabled={!sessionId} aria-label="Пауза"><Pause size={18} /></button>
-          <button className="ask-control" onClick={ask} disabled={!sessionId || !question.trim()}><Mic size={18} /> Спросить</button>
-          <button className="round-control" onClick={() => sessionApi.resume(sessionId)} disabled={!sessionId} aria-label="Продолжить"><Play size={18} /></button>
+          <button className="round-control" onClick={handleInterrupt} disabled={!sessionId} aria-label="Перебить" title="Перебить"><RotateCcw size={18} /></button>
+          <button className="round-control" onClick={handlePause} disabled={!sessionId} aria-label="Пауза" title="Пауза"><Pause size={18} /></button>
+          <button
+            className={`voice-control${isRecording ? " recording" : ""}`}
+            onClick={() => void handleVoiceToggle()}
+            disabled={!sessionId || isTranscribing}
+            aria-label={isRecording ? "Остановить запись" : "Задать вопрос голосом"}
+          >
+            {isRecording ? <Square size={16} /> : <Mic size={17} />}
+            <span>{isRecording ? "Стоп" : isTranscribing ? "…" : "Голос"}</span>
+          </button>
+          <button className="ask-control" onClick={ask} disabled={!sessionId || !question.trim()}><Send size={17} /> Спросить</button>
+          <button className="quiz-control" onClick={() => void handleOpenQuiz()} disabled={!sessionId || isQuizBusy} title="Проверить понимание">
+            <CheckCircle2 size={17} /> Мини-тест
+          </button>
+          <button className="round-control" onClick={handleResume} disabled={!sessionId} aria-label="Продолжить" title="Продолжить"><Play size={18} /></button>
         </div>
 
         <div className="question-box">
-          <textarea value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="Задайте вопрос по материалу занятия…" />
+          <textarea
+            value={question}
+            onChange={(event) => setQuestion(event.target.value)}
+            onKeyDown={handleKeyDown}
+            placeholder="Задайте вопрос по материалу занятия… (Enter — отправить)"
+          />
         </div>
       </section>
     </main>

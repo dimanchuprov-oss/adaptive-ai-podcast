@@ -15,12 +15,26 @@ async def get_db() -> AsyncIterator[AsyncSession]:
 
 
 async def init_db() -> None:
+    import asyncio
+    import logging
+
     from sqlalchemy import text
 
     from app.db.models import Base, CourseRow
 
+    logger = logging.getLogger(__name__)
+    for attempt in range(1, 11):
+        try:
+            async with engine.begin() as connection:
+                await connection.run_sync(Base.metadata.create_all)
+            break
+        except OSError as exc:
+            if attempt == 10:
+                raise
+            logger.warning("Database is not ready yet (attempt %s/10): %s", attempt, exc)
+            await asyncio.sleep(1.0)
+
     async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
         if settings.database_url.startswith("sqlite"):
             columns = await connection.execute(text("PRAGMA table_info(sessions)"))
             names = {row[1] for row in columns.fetchall()}
