@@ -107,7 +107,7 @@ export default function HomePage() {
     }
   }
 
-  const courseCatalog = backendCourses.length ? backendCourses : courses;
+  const courseCatalog: Course[] = backendCourses.length ? backendCourses : courses;
 
   const filteredCourses = useMemo(() => courseCatalog.filter((course) => {
     const matchesCategory = category === "Все курсы" || course.category === category;
