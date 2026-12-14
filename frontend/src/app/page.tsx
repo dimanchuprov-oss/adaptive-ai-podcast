@@ -83,18 +83,7 @@ export default function HomePage() {
       setCourseNotice("");
       const file = fileInputRef.current?.files?.[0];
       if (file) {
-        try {
-          const form = new FormData();
-          form.append("file", file);
-          const uploadResponse = await fetch(`/api/courses/${course.id}/materials`, { method: "POST", body: form });
-          if (!uploadResponse.ok) {
-            const result = await uploadResponse.json() as { detail?: string };
-            throw new Error(result.detail ?? "не удалось загрузить учебный материал");
-          }
-        } catch (error) {
-          const detail = error instanceof Error ? error.message : "не удалось загрузить учебный материал";
-          setCourseNotice(`Курс создан, но ${detail}`);
-        }
+        await uploadCourseMaterial(course.id, file);
       }
       if (fileInputRef.current) {
         fileInputRef.current.value = "";
@@ -104,6 +93,26 @@ export default function HomePage() {
       setCreateError(error instanceof Error ? error.message : "Не удалось создать курс");
     } finally {
       setIsCreating(false);
+    }
+  }
+
+  async function uploadCourseMaterial(courseId: string, file: File) {
+    setCourseNotice("");
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      const response = await fetch(`/api/courses/${courseId}/materials`, {
+        method: "POST",
+        body: form,
+      });
+      const result = await response.json() as { detail?: string; chunks?: number };
+      if (!response.ok) {
+        throw new Error(result.detail ?? "Не удалось загрузить учебный материал");
+      }
+      setCourseNotice(`«${file.name}» загружен и проиндексирован: ${result.chunks ?? 0} фрагментов.`);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : "Не удалось загрузить учебный материал";
+      setCourseNotice(`Материал не загружен: ${detail}`);
     }
   }
 
@@ -128,8 +137,8 @@ export default function HomePage() {
     <main className="app-shell">
       <header className="topbar">
         <button className="brand" aria-label="На главную">
-          <span className="brand-mark"><BookOpen size={18} /></span>
-          <span>Lernix</span>
+          <img className="brand-logo" src="/lotsiya-logo.png" alt="" />
+          <span>Лоция</span>
         </button>
 
         <nav className="main-nav" aria-label="Основная навигация">
@@ -194,7 +203,7 @@ export default function HomePage() {
             {courseCatalog.slice(0, 3).map((course) => (
               <button className="popular-row" key={course.id || course.title} onClick={() => openCourse(course)}>
                 <span className="popular-icon"><BookOpen size={16} /></span>
-                <span><strong>{course.title}</strong><small>{course.category}</small></span>
+                <span className="popular-copy"><strong>{course.title}</strong><small>{course.category}</small></span>
                 <ArrowUpRight size={16} />
               </button>
             ))}

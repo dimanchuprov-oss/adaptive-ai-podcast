@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import os
+import tempfile
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 import boto3
@@ -13,6 +16,73 @@ from app.core.config import settings
 
 class ObjectStorageError(RuntimeError):
     pass
+
+
+class LocalObjectStorage:
+    def __init__(self, root: Path | None = None) -> None:
+        configured_root = root or Path(settings.local_storage_dir)
+        if not configured_root.is_absolute():
+            configured_root = Path(__file__).resolve().parents[2] / configured_root
+        self._root = configured_root.resolve()
+
+    def _path_for(self, key: str) -> Path:
+        relative_path = PurePosixPath(key)
+        if (
+            relative_path.is_absolute()
+            or not relative_path.parts
+            or any(part in {"", ".", ".."} for part in relative_path.parts)
+            or "\\" in key
+        ):
+            raise ObjectStorageError("Invalid local storage object key")
+
+        path = (self._root / Path(*relative_path.parts)).resolve()
+        try:
+            path.relative_to(self._root)
+        except ValueError as exc:
+            raise ObjectStorageError("Local storage object path escapes its root") from exc
+        return path
+
+    async def ensure_bucket(self) -> None:
+        try:
+            await run_in_threadpool(self._root.mkdir, parents=True, exist_ok=True)
+        except OSError as exc:
+            raise ObjectStorageError("Cannot create local course material storage") from exc
+
+    async def upload(self, key: str, content: bytes, content_type: str) -> None:
+        del content_type
+        path = self._path_for(key)
+        try:
+            await self.ensure_bucket()
+            await run_in_threadpool(self._write_atomically, path, content)
+        except OSError as exc:
+            raise ObjectStorageError(f"Cannot save local object {key!r}") from exc
+
+    @staticmethod
+    def _write_atomically(path: Path, content: bytes) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as temporary_file:
+                temporary_path = Path(temporary_file.name)
+                temporary_file.write(content)
+            os.replace(temporary_path, path)
+        finally:
+            if temporary_path is not None:
+                temporary_path.unlink(missing_ok=True)
+
+    async def download(self, key: str) -> bytes:
+        path = self._path_for(key)
+        try:
+            return await run_in_threadpool(path.read_bytes)
+        except OSError as exc:
+            raise ObjectStorageError(f"Cannot read local object {key!r}") from exc
+
+    async def delete(self, key: str) -> None:
+        path = self._path_for(key)
+        try:
+            await run_in_threadpool(path.unlink, missing_ok=True)
+        except OSError as exc:
+            raise ObjectStorageError(f"Cannot delete local object {key!r}") from exc
 
 
 class S3ObjectStorage:
@@ -114,4 +184,10 @@ class S3ObjectStorage:
             raise ObjectStorageError(f"Cannot delete object {key!r} from S3") from exc
 
 
-object_storage = S3ObjectStorage()
+def create_object_storage() -> LocalObjectStorage | S3ObjectStorage:
+    if settings.storage_backend == "local":
+        return LocalObjectStorage()
+    return S3ObjectStorage()
+
+
+object_storage = create_object_storage()

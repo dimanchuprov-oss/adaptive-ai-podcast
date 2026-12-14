@@ -1,10 +1,46 @@
 import asyncio
 
 import boto3
+import pytest
 from botocore.stub import Stubber
 
 from app.core.config import settings
-from app.storage.object_store import S3ObjectStorage
+from app.storage.object_store import (
+    LocalObjectStorage,
+    ObjectStorageError,
+    S3ObjectStorage,
+    create_object_storage,
+)
+
+
+def test_local_object_storage_round_trips_bytes_and_deletes(tmp_path):
+    storage = LocalObjectStorage(tmp_path)
+    key = "courses/course-id/documents/document-id.docx"
+    content = b"course material"
+
+    asyncio.run(storage.upload(key, content, "application/vnd.openxmlformats"))
+
+    assert (tmp_path / key).read_bytes() == content
+    assert asyncio.run(storage.download(key)) == content
+    asyncio.run(storage.delete(key))
+    assert not (tmp_path / key).exists()
+
+
+@pytest.mark.parametrize("key", ["../outside.txt", "/outside.txt", r"..\\outside.txt"])
+def test_local_object_storage_rejects_paths_outside_root(tmp_path, key):
+    storage = LocalObjectStorage(tmp_path)
+
+    with pytest.raises(ObjectStorageError, match="Invalid local storage object key"):
+        asyncio.run(storage.upload(key, b"unsafe", "text/plain"))
+
+
+def test_local_storage_is_the_default_backend(monkeypatch, tmp_path):
+    monkeypatch.setattr(settings, "storage_backend", "local")
+    monkeypatch.setattr(settings, "local_storage_dir", str(tmp_path))
+
+    storage = create_object_storage()
+
+    assert isinstance(storage, LocalObjectStorage)
 
 
 def create_client():

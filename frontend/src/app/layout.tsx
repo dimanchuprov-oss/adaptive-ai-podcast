@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import "./globals.css";
 
 export const metadata = {
-  title: "Lernix — интерактивные занятия",
+  title: "Лоция — интерактивные занятия",
   description: "Персональный учебный подкаст с двумя ведущими",
 };
 

@@ -100,6 +100,7 @@ async def upload_material(
             if row:
                 row.status = "failed"
                 await db.commit()
+        logger.exception("Could not index uploaded course material %s", document_id)
         if isinstance(exc, ValueError):
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         raise HTTPException(status_code=500, detail="Could not index uploaded document") from exc

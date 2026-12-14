@@ -1,3 +1,6 @@
+from io import BytesIO
+
+from docx import Document
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
@@ -12,28 +15,14 @@ from app.db import session as db_session
 from app.main import app
 from app.sessions import service as session_service_mod
 from app.sessions.service import SessionService
-
-
-class InMemoryObjectStorage:
-    def __init__(self) -> None:
-        self.objects: dict[str, bytes] = {}
-
-    async def ensure_bucket(self) -> None:
-        return None
-
-    async def upload(self, key: str, content: bytes, content_type: str) -> None:
-        del content_type
-        self.objects[key] = content
-
-    async def delete(self, key: str) -> None:
-        self.objects.pop(key, None)
+from app.storage.object_store import LocalObjectStorage
 
 
 def test_end_to_end_course_upload_session_ws_interrupt_and_quiz(monkeypatch, tmp_path):
     db_url = f"sqlite+aiosqlite:///{tmp_path / 'e2e.db'}"
     test_engine = create_async_engine(db_url, future=True)
     test_factory = async_sessionmaker(test_engine, expire_on_commit=False, class_=AsyncSession)
-    fake_store = InMemoryObjectStorage()
+    local_store = LocalObjectStorage(tmp_path / "course-materials")
 
     monkeypatch.setattr(settings, "database_url", db_url)
     monkeypatch.setattr(db_session, "engine", test_engine)
@@ -43,8 +32,8 @@ def test_end_to_end_course_upload_session_ws_interrupt_and_quiz(monkeypatch, tmp
     monkeypatch.setattr(ingestion_mod, "session_factory", test_factory)
     monkeypatch.setattr(rag_service_mod, "session_factory", test_factory)
     monkeypatch.setattr(session_service_mod, "session_factory", test_factory)
-    monkeypatch.setattr(courses_route, "object_storage", fake_store)
-    monkeypatch.setattr("app.main.object_storage", fake_store)
+    monkeypatch.setattr(courses_route, "object_storage", local_store)
+    monkeypatch.setattr("app.main.object_storage", local_store)
 
     fresh_session_service = SessionService()
     fresh_session_service._orchestrator.llm = StubLLMProvider()
@@ -61,13 +50,23 @@ def test_end_to_end_course_upload_session_ws_interrupt_and_quiz(monkeypatch, tmp
         assert created.status_code == 200
         course_id = created.json()["id"]
 
+        document = Document()
+        document.add_paragraph("Трёхцветный граф задаёт рельеф карты высот.")
+        file_content = BytesIO()
+        document.save(file_content)
         uploaded = client.post(
             f"/api/courses/{course_id}/materials",
-            files={"file": ("notes.txt", "Трёхцветный граф задаёт рельеф карты высот.".encode(), "text/plain")},
+            files={"file": (
+                "notes.docx",
+                file_content.getvalue(),
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            )},
         )
         assert uploaded.status_code == 200
         assert uploaded.json()["chunks"] == 1
-        assert len(fake_store.objects) == 1
+        object_key = f"courses/{course_id}/documents/{uploaded.json()['id']}.docx"
+        assert (tmp_path / "course-materials" / object_key).is_file()
+        assert uploaded.json()["status"] == "ready"
 
         session_resp = client.post("/api/sessions", json={"course_id": course_id})
         assert session_resp.status_code == 200
@@ -89,7 +88,8 @@ def test_end_to_end_course_upload_session_ws_interrupt_and_quiz(monkeypatch, tmp
             assert opening["type"] == "assistant.text.completed"
             assert opening["generation_id"] == opening_state["generation_id"]
             assert opening["payload"]["speaker_id"] == "alexander"
-            assert opening["payload"]["citations"][0]["filename"] == "notes.txt"
+            assert opening["payload"]["citations"][0]["filename"] == "notes.docx"
+            assert "Трёхцветный граф" in opening["payload"]["text"]
 
             ws.send_json({
                 "type": "user.text",
@@ -105,7 +105,8 @@ def test_end_to_end_course_upload_session_ws_interrupt_and_quiz(monkeypatch, tmp
             assert reply["type"] == "assistant.text.completed"
             assert reply["generation_id"] == gen_id
             assert reply["payload"]["speaker_id"] == "ekaterina"
-            assert reply["payload"]["citations"][0]["filename"] == "notes.txt"
+            assert reply["payload"]["citations"][0]["filename"] == "notes.docx"
+            assert "Трёхцветный граф" in reply["payload"]["text"]
 
             ws.send_json({
                 "type": "session.interrupt",

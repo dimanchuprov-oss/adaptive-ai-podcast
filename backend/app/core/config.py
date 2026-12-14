@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -8,6 +10,8 @@ class Settings(BaseSettings):
     api_port: int = 8000
     database_url: str = "sqlite+aiosqlite:///./local.db"
     redis_url: str = "redis://localhost:6379/0"
+    storage_backend: Literal["local", "s3"] = "local"
+    local_storage_dir: str = "storage"
     s3_endpoint: str = "http://127.0.0.1:9000"
     s3_bucket: str = "course-materials"
     s3_access_key: str = "minio"
