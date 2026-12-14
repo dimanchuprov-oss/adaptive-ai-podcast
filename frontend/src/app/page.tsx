@@ -151,8 +151,8 @@ export default function HomePage() {
           <button className="icon-button" aria-label="Поиск"><Search size={18} /></button>
           <button className="icon-button notification" aria-label="Уведомления"><Bell size={18} /><span /></button>
           <button className="profile-button">
-            <span className="profile-avatar">ЛС</span>
-            <span><strong>Линкольн С.</strong><small>Администратор</small></span>
+            <span className="profile-avatar">ЧД</span>
+            <span><strong>Чупров Д.</strong><small>Администратор</small></span>
             <ChevronDown size={15} />
           </button>
         </div>
