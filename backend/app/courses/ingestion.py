@@ -77,13 +77,14 @@ class MaterialIngestion:
             raise ValueError("No extractable text found in uploaded document")
 
         async with session_factory() as db:
-            for locator, text in chunks:
+            for position, (locator, text) in enumerate(chunks):
                 db.add(ChunkRow(
                     id=str(uuid4()),
                     course_id=course_id,
                     document_id=document_id,
                     text=text,
                     locator=locator,
+                    position=position,
                 ))
             row = await db.get(DocumentRow, document_id)
             if row:

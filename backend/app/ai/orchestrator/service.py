@@ -22,6 +22,14 @@ NO_CONTEXT_REPLY = (
     "В загруженных материалах курса нет подтверждённого фрагмента по этому вопросу. "
     "Уточните формулировку или загрузите релевантный документ."
 )
+LESSON_OPENING_PROMPT = (
+    "Начни занятие по курсу «{course_title}» и сразу расскажи материал от лица Александра. "
+    "Составь связный структурированный мини-доклад строго по предоставленным фрагментам: "
+    "сначала обозначь тему и цель, затем объясни главную задачу, последовательно раскрой "
+    "ключевые идеи и подтверждённые примеры или результаты, в конце подведи итог и предложи "
+    "слушателю задавать вопросы. Это устное объяснение на 5–7 коротких предложений, а не "
+    "перечень пунктов. Не добавляй факты, которых нет в материалах."
+)
 
 
 @lru_cache(maxsize=8)
@@ -58,8 +66,9 @@ class Orchestrator:
         self.rag = rag or RAGService()
 
     @staticmethod
-    def select_speaker(session: LearningSession) -> str:
-        return "alexander" if session.turn_count % 2 == 0 else "ekaterina"
+    def select_speaker(session: LearningSession, event_type: str = "user.text") -> str:
+        del session
+        return "alexander" if event_type == "lesson.start" else "ekaterina"
 
     @staticmethod
     def _ensure_active(session: LearningSession, generation_id: str) -> None:
@@ -74,15 +83,23 @@ class Orchestrator:
         event: ClientEvent,
         generation_id: str | None = None,
     ) -> dict:
-        text = str(event.payload.get("text", "")).strip()
+        is_lesson_opening = event.type == "lesson.start"
+        text = (
+            LESSON_OPENING_PROMPT.format(course_title=session.course_title or "текущий курс")
+            if is_lesson_opening
+            else str(event.payload.get("text", "")).strip()
+        )
         gen_id = generation_id or str(uuid4())
         if generation_id is None:
             session.active_generation_id = gen_id
 
         self._ensure_active(session, gen_id)
-        speaker_id = self.select_speaker(session)
+        speaker_id = self.select_speaker(session, event.type)
 
-        context = await self.rag.retrieve(course_id=session.course_id, query=text)
+        if is_lesson_opening:
+            context = await self.rag.retrieve_course_material(course_id=session.course_id)
+        else:
+            context = await self.rag.retrieve(course_id=session.course_id, query=text)
         self._ensure_active(session, gen_id)
 
         if not context and session.last_context and len(_tokens(text)) <= 4:
@@ -90,10 +107,9 @@ class Orchestrator:
 
         if not context:
             session.turn_count += 1
-            session.history.extend([
-                {"role": "user", "text": text},
-                {"role": "assistant", "text": NO_CONTEXT_REPLY},
-            ])
+            if not is_lesson_opening:
+                session.history.append({"role": "user", "text": text})
+            session.history.append({"role": "assistant", "text": NO_CONTEXT_REPLY})
             session.history = session.history[-10:]
             return {
                 "type": "assistant.text.completed",
@@ -168,10 +184,9 @@ class Orchestrator:
             )
 
         session.turn_count += 1
-        session.history.extend([
-            {"role": "user", "text": text},
-            {"role": "assistant", "text": turn.text},
-        ])
+        if not is_lesson_opening:
+            session.history.append({"role": "user", "text": text})
+        session.history.append({"role": "assistant", "text": turn.text})
         session.history = session.history[-10:]
 
         return {

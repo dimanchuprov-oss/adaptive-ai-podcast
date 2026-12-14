@@ -15,6 +15,10 @@ class FakeRAG:
     def __init__(self, items: list[dict]) -> None:
         self.items = items
 
+    async def retrieve_course_material(self, course_id: str, limit: int = 8) -> list[dict]:
+        del course_id
+        return self.items[:limit]
+
     async def retrieve(self, course_id: str, query: str, limit: int = 5) -> list[dict]:
         del course_id, query, limit
         return self.items
@@ -84,9 +88,9 @@ def test_orchestrator_passes_correct_speaker_prompt_and_history():
         ClientEvent(type="user.text", payload={"text": "А дальше?"}),
     ))
 
-    assert first["payload"]["speaker_id"] == "alexander"
-    assert llm.calls[0]["speaker_id"] == "alexander"
-    assert "Александр" in llm.calls[0]["presenter_prompt"]
+    assert first["payload"]["speaker_id"] == "ekaterina"
+    assert llm.calls[0]["speaker_id"] == "ekaterina"
+    assert "Модератор" in llm.calls[0]["presenter_prompt"]
     assert llm.calls[0]["course_title"] == "Процедурная генерация рельефа"
 
     assert second["payload"]["speaker_id"] == "ekaterina"
@@ -94,6 +98,49 @@ def test_orchestrator_passes_correct_speaker_prompt_and_history():
     assert "Модератор" in llm.calls[1]["presenter_prompt"]
     assert len(llm.calls[1]["history"]) == 2
     assert session.usage_guard.spent > 0
+
+
+def test_lesson_opening_is_structured_and_delivered_by_alexander():
+    context = [
+        {
+            "source_id": "doc-1",
+            "filename": "lecture.pdf",
+            "locator": "страница 1",
+            "text": "Проект решает задачу автоматического контроля деталей.",
+            "context_text": "Проект решает задачу автоматического контроля деталей.",
+        },
+        {
+            "source_id": "doc-1",
+            "filename": "lecture.pdf",
+            "locator": "страница 2",
+            "text": "Скан сравнивается с эталонной 3D-моделью.",
+            "context_text": "Скан сравнивается с эталонной 3D-моделью.",
+        },
+    ]
+    rag = FakeRAG(context)
+    llm = RecordingLLM("Сначала обсудим задачу, затем решение и его результаты.")
+    orchestrator = Orchestrator(llm=llm, rag=rag)
+    session = LearningSession(
+        id="lesson-1",
+        course_id="course-1",
+        user_id="user-1",
+        course_title="Контроль качества",
+    )
+
+    reply = asyncio.run(orchestrator.respond(
+        session,
+        ClientEvent(type="lesson.start", payload={}),
+    ))
+
+    assert reply["payload"]["speaker_id"] == "alexander"
+    assert reply["payload"]["citations"]
+    assert llm.calls[0]["speaker_id"] == "alexander"
+    assert "цель" in llm.calls[0]["prompt"]
+    assert "ключевые идеи" in llm.calls[0]["prompt"]
+    assert "итог" in llm.calls[0]["prompt"]
+    assert llm.calls[0]["context"] == context
+    assert llm.calls[0]["history"] == []
+    assert session.history == [{"role": "assistant", "text": llm.reply}]
 
 
 def test_orchestrator_returns_refusal_without_calling_llm_when_rag_empty():

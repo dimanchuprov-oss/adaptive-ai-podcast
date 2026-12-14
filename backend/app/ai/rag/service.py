@@ -101,6 +101,32 @@ def _relevant_excerpt(query: str, text: str, max_chars: int = 360) -> tuple[floa
 
 
 class RAGService:
+    async def retrieve_course_material(self, course_id: str, limit: int = 8) -> list[dict]:
+        async with session_factory() as db:
+            result = await db.execute(
+                select(ChunkRow, DocumentRow.filename)
+                .join(DocumentRow, ChunkRow.document_id == DocumentRow.id)
+                .where(ChunkRow.course_id == course_id)
+                .order_by(DocumentRow.filename, DocumentRow.id, ChunkRow.position, ChunkRow.id)
+            )
+            rows = result.all()
+
+        if len(rows) > limit:
+            step = (len(rows) - 1) / max(limit - 1, 1)
+            rows = [rows[round(index * step)] for index in range(limit)]
+
+        return [
+            {
+                "source_id": chunk.document_id,
+                "filename": filename,
+                "locator": chunk.locator,
+                "text": chunk.text[:360].rstrip() + ("…" if len(chunk.text) > 360 else ""),
+                "context_text": chunk.text,
+                "score": 1.0,
+            }
+            for chunk, filename in rows
+        ]
+
     async def retrieve(self, course_id: str, query: str, limit: int = 5) -> list[dict]:
         async with session_factory() as db:
             result = await db.execute(
