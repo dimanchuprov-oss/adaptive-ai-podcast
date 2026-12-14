@@ -54,12 +54,28 @@ async def init_db() -> None:
                 await connection.execute(
                     text("UPDATE courses SET category = 'Маркетинг' WHERE id = 'demo-course'")
                 )
+
+            columns = await connection.execute(text("PRAGMA table_info(chunks)"))
+            names = {row[1] for row in columns.fetchall()}
+            if "position" not in names:
+                await connection.execute(
+                    text("ALTER TABLE chunks ADD COLUMN position INTEGER NOT NULL DEFAULT 0")
+                )
+                await connection.execute(text(
+                    "UPDATE chunks SET position = ("
+                    "SELECT COUNT(*) - 1 FROM chunks AS previous "
+                    "WHERE previous.document_id = chunks.document_id "
+                    "AND previous.rowid <= chunks.rowid)"
+                ))
         elif settings.database_url.startswith("postgresql"):
             await connection.execute(
                 text("ALTER TABLE sessions ADD COLUMN IF NOT EXISTS turn_count INTEGER NOT NULL DEFAULT 0")
             )
             await connection.execute(
                 text("ALTER TABLE courses ADD COLUMN IF NOT EXISTS category VARCHAR(32) NOT NULL DEFAULT 'Разработка'")
+            )
+            await connection.execute(
+                text("ALTER TABLE chunks ADD COLUMN IF NOT EXISTS position INTEGER NOT NULL DEFAULT 0")
             )
 
     async with session_factory() as db:

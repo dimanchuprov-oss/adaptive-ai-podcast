@@ -98,6 +98,18 @@ async def session_socket(websocket: WebSocket, session_id: str) -> None:
             return
 
     await send_json({"type": "session.state", "session_id": session_id, "payload": {"status": "connected"}})
+    generation_id = await service.begin_generation(session_id)
+    await send_json({
+        "type": "session.state",
+        "session_id": session_id,
+        "generation_id": generation_id,
+        "payload": {"status": "thinking"},
+    })
+    active_task = asyncio.create_task(run_generation(
+        generation_id,
+        ClientEvent(type="lesson.start", session_id=session_id, payload={}),
+    ))
+
     try:
         while True:
             raw = await websocket.receive_json()

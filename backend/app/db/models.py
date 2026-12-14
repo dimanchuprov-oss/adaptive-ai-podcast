@@ -55,3 +55,4 @@ class ChunkRow(Base):
     document_id: Mapped[str] = mapped_column(String(36), ForeignKey("documents.id"), nullable=False)
     text: Mapped[str] = mapped_column(Text, nullable=False)
     locator: Mapped[str] = mapped_column(String(255), default="")
+    position: Mapped[int] = mapped_column(Integer, default=0)

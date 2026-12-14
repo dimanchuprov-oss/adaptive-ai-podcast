@@ -82,6 +82,15 @@ def test_end_to_end_course_upload_session_ws_interrupt_and_quiz(monkeypatch, tmp
             assert connected["type"] == "session.state"
             assert connected["payload"]["status"] == "connected"
 
+            opening_state = ws.receive_json()
+            assert opening_state["type"] == "session.state"
+            assert opening_state["payload"]["status"] == "thinking"
+            opening = ws.receive_json()
+            assert opening["type"] == "assistant.text.completed"
+            assert opening["generation_id"] == opening_state["generation_id"]
+            assert opening["payload"]["speaker_id"] == "alexander"
+            assert opening["payload"]["citations"][0]["filename"] == "notes.txt"
+
             ws.send_json({
                 "type": "user.text",
                 "session_id": session_id,
@@ -95,7 +104,7 @@ def test_end_to_end_course_upload_session_ws_interrupt_and_quiz(monkeypatch, tmp
             reply = ws.receive_json()
             assert reply["type"] == "assistant.text.completed"
             assert reply["generation_id"] == gen_id
-            assert reply["payload"]["speaker_id"] == "alexander"
+            assert reply["payload"]["speaker_id"] == "ekaterina"
             assert reply["payload"]["citations"][0]["filename"] == "notes.txt"
 
             ws.send_json({
