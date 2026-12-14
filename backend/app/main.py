@@ -21,7 +21,7 @@ async def lifespan(app: FastAPI):
         if settings.app_env != "development":
             raise
         logger.warning(
-            "S3 is unavailable; course uploads will fail until object storage is restored",
+            "Object storage is unavailable; course uploads will fail until storage is restored",
             exc_info=True,
         )
     yield

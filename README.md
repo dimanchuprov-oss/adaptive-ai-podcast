@@ -46,26 +46,26 @@ flowchart LR
 | Frontend | React, Next.js 15, TypeScript | Портал курсов, студия занятия и прокси `/api/*` |
 | Данные | PostgreSQL 16 (образ `pgvector`) | Курсы, сессии, документы и текстовые чанки |
 | Очереди и кэш | Redis 7 | Развёрнут в Compose как задел под кэш и фоновые задачи (в MVP не используется в runtime) |
-| Файлы | S3 (`S3ObjectStorage`) | Yandex Object Storage или опциональный локальный MinIO |
+| Файлы | Локальная файловая система (`backend/storage`) по умолчанию; S3 (`S3ObjectStorage`) опционально | Оригиналы материалов курса; переключение на S3 через `STORAGE_BACKEND=s3` |
 | Реальное время | WebSocket (`generation_id`) | Диалог ведущих, перебивание, отмена задач и статусы |
 | Аватары | `AvatarStage` (2D `.webp`-спрайты) | Александр и Екатерина, состояния речи, паузы и обдумывания |
 | AI и речь | YandexGPT, SpeechKit STT/TTS + Stub-адаптеры | Генерация ответов, распознавание (`16 kHz LPCM`) и синтез (`MP3`) |
 | Развёртывание | Docker Compose (multi-stage Next.js `standalone`) | Локальный запуск и выкладка на VPS |
 
-Провайдеры LLM, STT, TTS и S3 изолированы адаптерами и выбираются через переменные окружения (`.env`), включая резервный офлайн-режим на stub-провайдерах.
+Провайдеры LLM, STT, TTS и файловое хранилище изолированы адаптерами и выбираются через переменные окружения (`.env`), включая локальное хранение материалов и резервный офлайн-режим на stub-провайдерах.
 
 ## Быстрый старт
 
 ```bash
 cp .env.example .env
-# Заполните S3/Yandex Cloud ключи в .env (или запустите локальный MinIO через профиль local-s3)
+# Локальное хранение файлов включено по умолчанию; S3-ключи для запуска не нужны.
 docker compose up -d --build
 ```
 
-Для локального S3 на базе MinIO вместо Yandex Object Storage:
+Для использования локального MinIO вместо файлового хранилища:
 
 ```bash
-docker compose --profile local-s3 up -d --build
+STORAGE_BACKEND=s3 docker compose --profile local-s3 up -d --build
 ```
 
 После запуска:

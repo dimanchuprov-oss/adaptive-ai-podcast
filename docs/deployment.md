@@ -11,7 +11,7 @@
 - background worker;
 - PostgreSQL с расширением `vector` через образ `pgvector/pgvector:pg16`;
 - Redis;
-- MinIO для исходных PDF, DOCX и аудио; метаданные и RAG-чанки хранятся в PostgreSQL;
+- локальная папка `backend/storage` для исходных PDF, DOCX и аудио; метаданные и RAG-чанки хранятся в базе данных;
 - Nginx и HTTPS — только если нужен внешний публичный адрес.
 
 Эти сервисы уже описаны в корневом `docker-compose.yml`.
@@ -68,6 +68,8 @@ SERVICE_ACCOUNT_ID=идентификатор сервисного аккаун�
 ## Локальные настройки приложения
 
 ```env
+STORAGE_BACKEND=local
+LOCAL_STORAGE_DIR=storage
 LLM_PROVIDER=yandex
 STT_PROVIDER=yandex
 TTS_PROVIDER=yandex
@@ -77,16 +79,14 @@ YANDEX_SPEECHKIT_ENDPOINT=https://stt.api.cloud.yandex.net
 YANDEX_GPT_MODEL_URI=gpt://<folder_id>/<model>/latest
 DATABASE_URL=postgresql+asyncpg://app:app@postgres:5432/podcast
 REDIS_URL=redis://redis:6379/0
-S3_ENDPOINT=http://minio:9000
-S3_BUCKET=course-materials
-S3_ACCESS_KEY=minio
-S3_SECRET_KEY=minio123
-S3_REGION=us-east-1
-S3_ADDRESSING_STYLE=path
 MAX_UPLOAD_SIZE_BYTES=20971520
 ```
 
-Bucket создаётся backend автоматически при старте. Backend сохраняет в БД только ключ объекта, а индексирует документ из загруженных байтов. Локальные файлы, загруженные до перехода на S3, можно перенести командой из `backend` (для локальной SQLite-базы):
+После загрузки backend сразу сохраняет оригинал в `backend/storage`, извлекает текст из PDF/DOCX/TXT/MD и автоматически индексирует его фрагментами в базе данных. S3-совместимое хранилище можно включить отдельно, задав `STORAGE_BACKEND=s3` и параметры `S3_*`.
+
+Для внешнего S3-совместимого хранилища (в том числе Yandex Object Storage) укажи уникальный bucket и статический ключ доступа в `S3_*` (для Yandex Object Storage: `S3_ENDPOINT=https://storage.yandexcloud.net`, `S3_REGION=ru-central1`, `S3_ADDRESSING_STYLE=path`). Локальный MinIO в `docker-compose.yml` вынесен в профиль `local-s3` (`docker compose --profile local-s3 up`).
+
+Локальные файлы, загруженные до перехода на S3, можно перенести командой из `backend` (для локальной SQLite-базы), предварительно выбрав `STORAGE_BACKEND=s3`:
 
 ```bash
 cd backend
@@ -95,6 +95,4 @@ S3_ENDPOINT=http://127.0.0.1:9000 \
 python -m app.storage.migrate_local
 ```
 
-Команда обновляет `documents.storage_path`, но намеренно оставляет локальные оригиналы для проверки и ручной очистки.
-
-Для внешнего S3-совместимого хранилища (в том числе Yandex Object Storage) укажи его endpoint, уникальный bucket и статический ключ доступа в `S3_*` (для Yandex Object Storage: `S3_ENDPOINT=https://storage.yandexcloud.net`, `S3_REGION=ru-central1`, `S3_ADDRESSING_STYLE=path`). Локальный MinIO в `docker-compose.yml` вынесен в профиль `local-s3` (`docker compose --profile local-s3 up`). До получения AI-ключей разработка идёт с `stub`-провайдерами. Настоящие секреты не коммитятся.
+Команда обновляет `documents.storage_path`, но намеренно оставляет локальные оригиналы для проверки и ручной очистки. До получения AI-ключей разработка идёт с `stub`-провайдерами. Настоящие секреты не коммитятся.
