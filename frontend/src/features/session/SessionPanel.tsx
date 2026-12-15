@@ -48,6 +48,8 @@ export function SessionPanel({
   const [question, setQuestion] = useState("");
   const [sessionId, setSessionId] = useState("");
   const [answer, setAnswer] = useState("");
+  const [subtitleSegments, setSubtitleSegments] = useState<string[]>([]);
+  const [subtitleIndex, setSubtitleIndex] = useState(0);
   const [citations, setCitations] = useState<Citation[]>([]);
   const [expandedCitation, setExpandedCitation] = useState<number | null>(null);
   const [planBlocks, setPlanBlocks] = useState<PlanBlock[]>([]);
@@ -69,6 +71,7 @@ export function SessionPanel({
   const isRecordingRef = useRef(false);
   const voiceRequestIdRef = useRef(0);
   const utteranceCounterRef = useRef(0);
+  const browserSpeechRef = useRef<SpeechSynthesisUtterance | null>(null);
   const mountedRef = useRef(true);
 
   const clearSpeechTimeout = useCallback(() => {
@@ -80,9 +83,12 @@ export function SessionPanel({
 
   const stopPlayback = useCallback(() => {
     utteranceCounterRef.current += 1;
+    window.speechSynthesis?.cancel();
+    browserSpeechRef.current = null;
     clearSpeechTimeout();
     if (audioRef.current) {
       audioRef.current.onplay = null;
+      audioRef.current.ontimeupdate = null;
       audioRef.current.onended = null;
       audioRef.current.onerror = null;
       audioRef.current.pause();
@@ -104,21 +110,77 @@ export function SessionPanel({
     stopPlayback();
     const utteranceId = utteranceCounterRef.current;
 
+    // Keep each subtitle readable: first split at sentence boundaries, then
+    // break long sentences into short word groups for the speech rhythm.
+    const sentences = text.match(/[^.!?…]+[.!?…]+|[^.!?…]+$/g)?.map((segment) => segment.trim()).filter(Boolean) ?? [text];
+    const segments = sentences.flatMap((sentence) => {
+      if (sentence.length <= 88) return [sentence];
+      const words = sentence.split(/\s+/);
+      const chunks: string[] = [];
+      let chunk = "";
+      for (const word of words) {
+        const candidate = chunk ? `${chunk} ${word}` : word;
+        if (chunk && candidate.length > 78) {
+          chunks.push(chunk);
+          chunk = word;
+        } else {
+          chunk = candidate;
+        }
+      }
+      if (chunk) chunks.push(chunk);
+      return chunks;
+    }).filter(Boolean);
     setAnswer(text);
+    setSubtitleSegments(segments);
+    setSubtitleIndex(0);
     setActiveSpeaker(speakerId);
     setEmotion(nextEmotion);
     setSessionState("active");
     setStatus(isFallback ? "Ответ готов (резервный режим)" : "Ответ готов");
 
     const voiceId = speakerId === "alexander" ? "filipp" : "alena";
-    setIsSpeaking(true);
-    speechTimeoutRef.current = window.setTimeout(() => {
-      if (utteranceCounterRef.current === utteranceId) {
-        setIsSpeaking(false);
-        speechTimeoutRef.current = null;
+    const speakInBrowser = () => {
+      if (!mountedRef.current || utteranceCounterRef.current !== utteranceId || !window.speechSynthesis) return;
+      clearSpeechTimeout();
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.lang = "ru-RU";
+      utterance.rate = 0.96;
+      utterance.pitch = speakerId === "alexander" ? 0.92 : 1.04;
+      const segmentStarts: number[] = [];
+      let segmentCursor = 0;
+      for (const segment of segments) {
+        segmentStarts.push(segmentCursor);
+        segmentCursor += segment.length + 1;
       }
-    }, Math.min(12000, Math.max(2400, text.length * 36)));
-
+      const voices = window.speechSynthesis.getVoices();
+      const russianVoice = voices.find((voice) => voice.lang.toLowerCase().startsWith("ru"));
+      if (russianVoice) utterance.voice = russianVoice;
+      browserSpeechRef.current = utterance;
+      utterance.onboundary = (event) => {
+        if (utteranceCounterRef.current !== utteranceId || typeof event.charIndex !== "number") return;
+        let index = 0;
+        for (let cursor = 0; cursor < segmentStarts.length; cursor += 1) {
+          if (segmentStarts[cursor] <= event.charIndex) index = cursor;
+          else break;
+        }
+        setSubtitleIndex(index);
+      };
+      utterance.onend = () => {
+        if (browserSpeechRef.current === utterance) browserSpeechRef.current = null;
+        if (utteranceCounterRef.current === utteranceId) setIsSpeaking(false);
+      };
+      utterance.onerror = () => {
+        if (browserSpeechRef.current === utterance) browserSpeechRef.current = null;
+        if (utteranceCounterRef.current === utteranceId) {
+          setIsSpeaking(false);
+          setStatus("Ответ готов · озвучивание недоступно");
+        }
+      };
+      setIsSpeaking(true);
+      window.speechSynthesis.cancel();
+      window.speechSynthesis.speak(utterance);
+    };
+    setIsSpeaking(true);
     fetch("/api/voice/synthesize", {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -133,13 +195,7 @@ export function SessionPanel({
           return;
         }
         if (blob.size === 0) {
-          clearSpeechTimeout();
-          speechTimeoutRef.current = window.setTimeout(() => {
-            if (utteranceCounterRef.current === utteranceId) {
-              setIsSpeaking(false);
-              speechTimeoutRef.current = null;
-            }
-          }, Math.min(4800, Math.max(1800, text.length * 24)));
+          speakInBrowser();
           return;
         }
 
@@ -162,6 +218,18 @@ export function SessionPanel({
           }
           clearSpeechTimeout();
           setIsSpeaking(true);
+        };
+        audio.ontimeupdate = () => {
+          if (!Number.isFinite(audio.duration) || audio.duration <= 0) return;
+          const weights = segments.map((segment) => Math.max(1, segment.length));
+          const total = weights.reduce((sum, weight) => sum + weight, 0);
+          const progress = audio.currentTime / audio.duration;
+          let consumed = 0;
+          const index = weights.findIndex((weight) => {
+            consumed += weight / total;
+            return progress < consumed;
+          });
+          setSubtitleIndex(index < 0 ? segments.length - 1 : index);
         };
         audio.onended = () => {
           clearSpeechTimeout();
@@ -188,9 +256,8 @@ export function SessionPanel({
       })
       .catch(() => {
         if (!mountedRef.current || utteranceCounterRef.current !== utteranceId) return;
-        clearSpeechTimeout();
-        setIsSpeaking(false);
-        setStatus(isFallback ? "Ответ готов (резервный режим) · без озвучки" : "Ответ готов · озвучивание недоступно");
+        speakInBrowser();
+        if (isFallback) setStatus("Ответ готов (резервный режим)");
       });
   }, [clearSpeechTimeout, stopPlayback]);
 
@@ -489,7 +556,12 @@ export function SessionPanel({
           <div className="session-dialog">
             <span className="dialog-label">Текущая тема</span>
             <h1>{courseTitle}</h1>
-            {answer ? <p>{answer}</p> : <p>Разберём ключевые идеи занятия и сразу проверим понимание.</p>}
+            {subtitleSegments.length > 0 ? (
+              <div className="session-subtitles" role="status" aria-live="polite" aria-label="Субтитры ведущего">
+                <span className="subtitle-counter">{subtitleIndex + 1} / {subtitleSegments.length}</span>
+                <p>{subtitleSegments[subtitleIndex]}</p>
+              </div>
+            ) : <p>Разберём ключевые идеи занятия и сразу проверим понимание.</p>}
 
             {quiz && (
               <div className="quiz-card" role="region" aria-label="Мини-тест понимания">
