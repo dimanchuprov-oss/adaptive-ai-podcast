@@ -54,6 +54,10 @@ async def init_db() -> None:
                 await connection.execute(
                     text("UPDATE courses SET category = 'Маркетинг' WHERE id = 'demo-course'")
                 )
+            if "scheduled_date" not in names:
+                await connection.execute(
+                    text("ALTER TABLE courses ADD COLUMN scheduled_date DATE")
+                )
 
             columns = await connection.execute(text("PRAGMA table_info(chunks)"))
             names = {row[1] for row in columns.fetchall()}
@@ -73,6 +77,9 @@ async def init_db() -> None:
             )
             await connection.execute(
                 text("ALTER TABLE courses ADD COLUMN IF NOT EXISTS category VARCHAR(32) NOT NULL DEFAULT 'Разработка'")
+            )
+            await connection.execute(
+                text("ALTER TABLE courses ADD COLUMN IF NOT EXISTS scheduled_date DATE")
             )
             await connection.execute(
                 text("ALTER TABLE chunks ADD COLUMN IF NOT EXISTS position INTEGER NOT NULL DEFAULT 0")
