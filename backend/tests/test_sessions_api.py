@@ -46,9 +46,11 @@ def test_end_to_end_course_upload_session_ws_interrupt_and_quiz(monkeypatch, tmp
             "title": "Графы и рельеф",
             "description": "Тестовый курс",
             "category": "Разработка",
+            "scheduled_date": "2026-12-18",
         })
         assert created.status_code == 200
         course_id = created.json()["id"]
+        assert created.json()["scheduled_date"] == "2026-12-18"
 
         document = Document()
         document.add_paragraph("Трёхцветный граф задаёт рельеф карты высот.")
@@ -71,6 +73,11 @@ def test_end_to_end_course_upload_session_ws_interrupt_and_quiz(monkeypatch, tmp
         session_resp = client.post("/api/sessions", json={"course_id": course_id})
         assert session_resp.status_code == 200
         session_id = session_resp.json()["id"]
+        listed_course = next(
+            row for row in client.get("/api/courses").json() if row["id"] == course_id
+        )
+        assert listed_course["scheduled_date"] == "2026-12-18"
+        assert listed_course["sessions_count"] == 1
 
         with client.websocket_connect("/api/sessions/missing-session/ws") as bad_ws:
             err = bad_ws.receive_json()

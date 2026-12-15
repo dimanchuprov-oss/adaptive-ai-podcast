@@ -1,4 +1,5 @@
 import logging
+from datetime import date
 from pathlib import Path
 from typing import Annotated, Literal
 from uuid import uuid4
@@ -22,6 +23,7 @@ class CreateCourseRequest(BaseModel):
     title: str
     description: str = ""
     category: Literal["Маркетинг", "Аналитика", "Дизайн", "Разработка"] = "Разработка"
+    scheduled_date: date | None = None
 
 @router.post("")
 async def create_course(request: CreateCourseRequest) -> dict:
@@ -29,6 +31,7 @@ async def create_course(request: CreateCourseRequest) -> dict:
         title=request.title,
         description=request.description,
         category=request.category,
+        scheduled_date=request.scheduled_date,
     )
     return course
 
