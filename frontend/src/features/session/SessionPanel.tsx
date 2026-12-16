@@ -36,6 +36,17 @@ const STATE_LABELS: Record<string, string> = {
   interrupted: "Ответ прерван",
 };
 
+function computeSubtitleIndex(segments: string[], progress: number): number {
+  const weights = segments.map((segment) => Math.max(1, segment.length));
+  const total = weights.reduce((sum, weight) => sum + weight, 0);
+  let consumed = 0;
+  const index = weights.findIndex((weight) => {
+    consumed += weight / total;
+    return progress < consumed;
+  });
+  return index < 0 ? segments.length - 1 : index;
+}
+
 export function SessionPanel({
   courseId,
   courseTitle,
@@ -48,6 +59,7 @@ export function SessionPanel({
   const [question, setQuestion] = useState("");
   const [sessionId, setSessionId] = useState("");
   const [answer, setAnswer] = useState("");
+  const [lastVoiceQuery, setLastVoiceQuery] = useState<string | null>(null);
   const [subtitleSegments, setSubtitleSegments] = useState<string[]>([]);
   const [subtitleIndex, setSubtitleIndex] = useState(0);
   const [citations, setCitations] = useState<Citation[]>([]);
@@ -66,6 +78,9 @@ export function SessionPanel({
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const audioUrlRef = useRef<string | null>(null);
+  const webAudioCtxRef = useRef<AudioContext | null>(null);
+  const webAudioSourceRef = useRef<AudioBufferSourceNode | null>(null);
+  const subtitleTimerRef = useRef<number | null>(null);
   const speechTimeoutRef = useRef<number | null>(null);
   const recorderRef = useRef<RecorderHandle | null>(null);
   const isRecordingRef = useRef(false);
@@ -86,6 +101,24 @@ export function SessionPanel({
     window.speechSynthesis?.cancel();
     browserSpeechRef.current = null;
     clearSpeechTimeout();
+    if (subtitleTimerRef.current !== null) {
+      window.clearInterval(subtitleTimerRef.current);
+      subtitleTimerRef.current = null;
+    }
+    if (webAudioSourceRef.current) {
+      webAudioSourceRef.current.onended = null;
+      try {
+        webAudioSourceRef.current.stop();
+      } catch {
+        // Source already stopped.
+      }
+      webAudioSourceRef.current.disconnect();
+      webAudioSourceRef.current = null;
+    }
+    if (webAudioCtxRef.current) {
+      void webAudioCtxRef.current.close().catch(() => undefined);
+      webAudioCtxRef.current = null;
+    }
     if (audioRef.current) {
       audioRef.current.onplay = null;
       audioRef.current.ontimeupdate = null;
@@ -210,6 +243,93 @@ export function SessionPanel({
           URL.revokeObjectURL(url);
         };
 
+        let fallbackStarted = false;
+        const playViaWebAudio = async () => {
+          const AudioCtx =
+            window.AudioContext ||
+            (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+          if (!AudioCtx) {
+            speakInBrowser();
+            return;
+          }
+          const ctx = new AudioCtx();
+          webAudioCtxRef.current = ctx;
+          try {
+            const buffer = await ctx.decodeAudioData(await blob.arrayBuffer());
+            if (!mountedRef.current || utteranceCounterRef.current !== utteranceId) {
+              void ctx.close().catch(() => undefined);
+              if (webAudioCtxRef.current === ctx) webAudioCtxRef.current = null;
+              return;
+            }
+            if (ctx.state === "suspended") {
+              await Promise.race([
+                ctx.resume(),
+                new Promise<void>((resolve) => window.setTimeout(resolve, 150)),
+              ]);
+            }
+            if (!mountedRef.current || utteranceCounterRef.current !== utteranceId) {
+              void ctx.close().catch(() => undefined);
+              if (webAudioCtxRef.current === ctx) webAudioCtxRef.current = null;
+              return;
+            }
+            if (ctx.state !== "running") {
+              void ctx.close().catch(() => undefined);
+              if (webAudioCtxRef.current === ctx) webAudioCtxRef.current = null;
+              setIsSpeaking(false);
+              setStatus("Ответ готов · озвучивание заблокировано браузером");
+              return;
+            }
+            const source = ctx.createBufferSource();
+            source.buffer = buffer;
+            source.connect(ctx.destination);
+            webAudioSourceRef.current = source;
+
+            const startedAt = ctx.currentTime;
+            const duration = Math.max(buffer.duration, 0.1);
+            subtitleTimerRef.current = window.setInterval(() => {
+              if (utteranceCounterRef.current !== utteranceId || ctx.state !== "running") return;
+              const progress = Math.min(1, Math.max(0, (ctx.currentTime - startedAt) / duration));
+              setSubtitleIndex(computeSubtitleIndex(segments, progress));
+            }, 120);
+
+            source.onended = () => {
+              if (subtitleTimerRef.current !== null) {
+                window.clearInterval(subtitleTimerRef.current);
+                subtitleTimerRef.current = null;
+              }
+              if (webAudioSourceRef.current === source) webAudioSourceRef.current = null;
+              if (webAudioCtxRef.current === ctx) webAudioCtxRef.current = null;
+              void ctx.close().catch(() => undefined);
+              if (utteranceCounterRef.current === utteranceId) setIsSpeaking(false);
+            };
+            setIsSpeaking(true);
+            source.start(0);
+          } catch (webAudioError) {
+            console.warn("Web Audio TTS fallback failed", webAudioError);
+            if (webAudioCtxRef.current === ctx) webAudioCtxRef.current = null;
+            void ctx.close().catch(() => undefined);
+            if (mountedRef.current && utteranceCounterRef.current === utteranceId) {
+              speakInBrowser();
+            }
+          }
+        };
+
+        const handlePlaybackFailure = (reason: string, err?: unknown) => {
+          if (fallbackStarted || utteranceCounterRef.current !== utteranceId) return;
+          fallbackStarted = true;
+          clearSpeechTimeout();
+          console.warn("HTMLAudioElement playback failed", {
+            reason,
+            code: audio.error?.code,
+            message: audio.error?.message,
+            type: blob.type,
+            size: blob.size,
+            err,
+          });
+          cleanupAudio();
+          void playViaWebAudio();
+        };
+
         audio.onplay = () => {
           if (utteranceCounterRef.current !== utteranceId) {
             audio.pause();
@@ -221,15 +341,7 @@ export function SessionPanel({
         };
         audio.ontimeupdate = () => {
           if (!Number.isFinite(audio.duration) || audio.duration <= 0) return;
-          const weights = segments.map((segment) => Math.max(1, segment.length));
-          const total = weights.reduce((sum, weight) => sum + weight, 0);
-          const progress = audio.currentTime / audio.duration;
-          let consumed = 0;
-          const index = weights.findIndex((weight) => {
-            consumed += weight / total;
-            return progress < consumed;
-          });
-          setSubtitleIndex(index < 0 ? segments.length - 1 : index);
+          setSubtitleIndex(computeSubtitleIndex(segments, audio.currentTime / audio.duration));
         };
         audio.onended = () => {
           clearSpeechTimeout();
@@ -237,21 +349,20 @@ export function SessionPanel({
           cleanupAudio();
         };
         audio.onerror = () => {
-          clearSpeechTimeout();
-          if (utteranceCounterRef.current === utteranceId) {
-            setIsSpeaking(false);
-            setStatus("Ответ готов · ошибка воспроизведения");
-          }
-          cleanupAudio();
+          handlePlaybackFailure("onerror");
         };
 
-        void audio.play().catch(() => {
-          clearSpeechTimeout();
-          if (utteranceCounterRef.current === utteranceId) {
+        void audio.play().catch((err: unknown) => {
+          if (fallbackStarted || utteranceCounterRef.current !== utteranceId) return;
+          if (err instanceof DOMException && err.name === "NotAllowedError") {
+            fallbackStarted = true;
+            clearSpeechTimeout();
             setIsSpeaking(false);
             setStatus("Ответ готов · озвучивание заблокировано браузером");
+            cleanupAudio();
+            return;
           }
-          cleanupAudio();
+          handlePlaybackFailure("play_rejected", err);
         });
       })
       .catch(() => {
@@ -299,6 +410,7 @@ export function SessionPanel({
         } else if (nextState === "paused") {
           clearSpeechTimeout();
           audioRef.current?.pause();
+          void webAudioCtxRef.current?.suspend().catch(() => undefined);
           setIsSpeaking(false);
         }
         setSessionState(nextState);
@@ -338,6 +450,7 @@ export function SessionPanel({
     const trimmed = question.trim();
     if (!sessionId || !trimmed) return;
     stopPlayback();
+    setLastVoiceQuery(null);
     setQuiz(null);
     if (!sessionApi.sendText(sessionId, trimmed)) {
       setSessionState("error");
@@ -378,14 +491,20 @@ export function SessionPanel({
         const errBody = await response.json().catch(() => null) as { detail?: string } | null;
         throw new Error(errBody?.detail || "Сервис распознавания речи недоступен");
       }
-      const data = await response.json() as { text?: string };
+      const data = await response.json() as { text?: string; provider?: string };
       if (!mountedRef.current || voiceRequestIdRef.current !== requestId) return;
+      if (data.provider === "stub") {
+        setSessionState("active");
+        setStatus("Включена заглушка STT (STT_PROVIDER=stub) — настройте Yandex SpeechKit");
+        return;
+      }
       const recognized = (data.text ?? "").trim();
       if (!recognized) {
         setSessionState("active");
         setStatus("Речь не распознана, попробуйте ещё раз");
         return;
       }
+      setLastVoiceQuery(recognized);
       setStatus(`Распознано: «${recognized}»`);
       if (!sessionApi.sendAudioText(sessionId, recognized)) {
         setSessionState("error");
@@ -410,6 +529,7 @@ export function SessionPanel({
         stopPlayback();
         sessionApi.interrupt(sessionId);
       }
+      setLastVoiceQuery(null);
       setQuiz(null);
       try {
         isRecordingRef.current = true;
@@ -492,6 +612,7 @@ export function SessionPanel({
     if (!sessionId) return;
     clearSpeechTimeout();
     audioRef.current?.pause();
+    void webAudioCtxRef.current?.suspend().catch(() => undefined);
     setIsSpeaking(false);
     sessionApi.pause(sessionId);
   }
@@ -500,6 +621,12 @@ export function SessionPanel({
     if (!sessionId) return;
     if (audioRef.current && audioRef.current.paused && !audioRef.current.ended) {
       void audioRef.current.play().catch(() => {
+        setIsSpeaking(false);
+      });
+    } else if (webAudioCtxRef.current && webAudioCtxRef.current.state === "suspended") {
+      void webAudioCtxRef.current.resume().then(() => {
+        setIsSpeaking(true);
+      }).catch(() => {
         setIsSpeaking(false);
       });
     }
@@ -557,6 +684,11 @@ export function SessionPanel({
           <div className="session-dialog">
             <span className="dialog-label">Текущая тема</span>
             <h1>{courseTitle}</h1>
+            {lastVoiceQuery && (
+              <div className="voice-transcript" aria-label="Распознанный голосовой вопрос">
+                Вы спросили: «{lastVoiceQuery}»
+              </div>
+            )}
             {subtitleSegments.length > 0 ? (
               <div className="session-subtitles" role="status" aria-live="polite" aria-label="Субтитры ведущего">
                 <span className="subtitle-counter">{subtitleIndex + 1} / {subtitleSegments.length}</span>

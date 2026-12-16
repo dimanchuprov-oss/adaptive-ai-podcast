@@ -23,7 +23,9 @@ async def transcribe(audio: UploadFile = File(...)) -> dict:
     except Exception as exc:
         logger.exception("STT provider failure (content_type=%s, bytes=%d)", audio.content_type, len(content))
         raise HTTPException(status_code=503, detail="STT provider unavailable") from exc
-    return {"text": text}
+    if service.stt_provider_name == "stub":
+        logger.warning("Returning stub STT transcription; configure STT_PROVIDER=yandex for real SpeechKit")
+    return {"text": text, "provider": service.stt_provider_name}
 
 
 @router.post("/synthesize")

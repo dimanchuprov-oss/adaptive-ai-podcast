@@ -190,3 +190,50 @@ def test_yandex_stt_sends_lpcm_16k_and_oggopus_and_rejects_webm(monkeypatch):
 
     with pytest.raises(ValueError, match="Неподдерживаемый формат аудио"):
         asyncio.run(provider.transcribe(b"webm-bytes", content_type="audio/webm;codecs=opus"))
+
+
+def test_voice_service_auto_enables_yandex_when_llm_is_yandex_with_creds(monkeypatch):
+    from app.core.config import settings
+    from app.voice.service import VoiceService
+
+    monkeypatch.setattr(settings, "llm_provider", "yandex")
+    monkeypatch.setattr(settings, "stt_provider", "stub")
+    monkeypatch.setattr(settings, "tts_provider", "stub")
+    monkeypatch.setattr(settings, "yandex_cloud_folder_id", "folder-123")
+    monkeypatch.setattr(settings, "yandex_api_key", "api-key-123")
+
+    svc = VoiceService()
+    assert svc.stt_provider_name == "yandex"
+    assert svc.tts_provider_name == "yandex"
+
+    monkeypatch.setattr(settings, "llm_provider", "stub")
+    stub_svc = VoiceService()
+    assert stub_svc.stt_provider_name == "stub"
+    assert stub_svc.tts_provider_name == "stub"
+    assert asyncio.run(stub_svc.transcribe(b"abc", content_type="audio/lpcm")) == (
+        "Расскажи про ключевую идею материала курса"
+    )
+
+
+def test_voice_transcribe_route_reports_active_provider(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.api.routes import voice as voice_route
+    from app.core.config import settings
+    from app.main import app
+    from app.voice.service import VoiceService
+
+    monkeypatch.setattr(settings, "llm_provider", "stub")
+    monkeypatch.setattr(settings, "stt_provider", "stub")
+    monkeypatch.setattr(settings, "tts_provider", "stub")
+    monkeypatch.setattr(voice_route, "service", VoiceService())
+
+    client = TestClient(app)
+    resp = client.post(
+        "/api/voice/transcribe",
+        files={"audio": ("question.pcm", b"\x01\x02\x03\x04", "audio/lpcm")},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["provider"] == "stub"
+    assert resp.json()["text"] == "Расскажи про ключевую идею материала курса"
+
