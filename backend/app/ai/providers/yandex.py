@@ -75,8 +75,12 @@ class YandexSpeechKitSTTProvider:
                 "format": "lpcm",
                 "sampleRateHertz": "16000",
             }
-        else:
+        elif normalized in {"audio/ogg", "application/ogg"}:
             params = {"folderId": self.folder_id, "lang": "ru-RU", "format": "oggopus"}
+        else:
+            raise ValueError(
+                f"Неподдерживаемый формат аудио для Yandex SpeechKit STT: {normalized or 'unknown'}"
+            )
 
         async with httpx.AsyncClient(timeout=30.0) as client:
             response = await client.post(
@@ -85,8 +89,25 @@ class YandexSpeechKitSTTProvider:
                 headers=headers,
                 content=audio,
             )
-            response.raise_for_status()
-            return response.json().get("result", "")
+            try:
+                response.raise_for_status()
+            except httpx.HTTPStatusError as exc:
+                logger.warning(
+                    "Yandex SpeechKit STT error %s (format=%s, bytes=%d): %s",
+                    exc.response.status_code,
+                    params["format"],
+                    len(audio),
+                    exc.response.text[:300],
+                )
+                raise
+            transcript = str(response.json().get("result", "")).strip()
+            logger.info(
+                "Yandex SpeechKit STT ok (format=%s, bytes=%d, chars=%d)",
+                params["format"],
+                len(audio),
+                len(transcript),
+            )
+            return transcript
 
 
 class YandexSpeechKitTTSProvider:

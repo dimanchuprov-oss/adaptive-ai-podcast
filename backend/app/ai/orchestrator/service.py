@@ -97,6 +97,11 @@ class Orchestrator:
             context = await self.rag.retrieve_course_material(course_id=session.course_id)
         else:
             context = await self.rag.retrieve(course_id=session.course_id, query=text)
+            # Speech recognition can change inflections or miss a key word.
+            # For voice questions, fall back to the course materials instead
+            # of incorrectly claiming that the course has no answer.
+            if not context and event.payload.get("input_mode") == "voice":
+                context = await self.rag.retrieve_course_material(course_id=session.course_id)
         self._ensure_active(session, gen_id)
 
         if not context and session.last_context and len(_tokens(text)) <= 4:

@@ -1,5 +1,6 @@
 import re
 from collections import Counter
+from difflib import SequenceMatcher
 
 from sqlalchemy import select
 
@@ -13,13 +14,22 @@ STOP_WORDS = {
     "эти", "мне", "мы", "вы", "он", "она", "они", "какой", "какая", "какие",
     "какое", "почему", "зачем", "где", "когда", "сколько", "такое", "расскажи",
     "объясни", "подскажи", "скажи",
+    # Устные вводные слова и обращения к ведущим не должны завышать порог поиска
+    "можно", "пожалуйста", "давай", "еще", "ещё", "чуть", "более", "подробнее",
+    "подробно", "опиши", "напомни", "повтори", "можешь", "хочу", "узнать",
+    "короче", "слушай", "простыми", "словами", "вообще", "александр",
+    "екатерина", "екатерин", "саша", "катя",
 }
 
 _RU_ENDINGS = (
     "иями", "ями", "ами", "ией", "ием", "ему", "ому", "его", "ого",
-    "ыми", "ими", "ее", "ие", "ые", "ое", "ей", "ий", "ый", "ой",
+    "ыми", "ими", "иться", "аться", "яться", "ется", "ится", "ются", "ятся",
+    "ать", "ять", "еть", "ить", "ыть", "уть", "ешь", "ишь", "ете", "ите",
+    "ют", "ут", "ят", "ат", "ет", "ит", "ал", "ил", "ел", "ул",
+    "ла", "ло", "ли", "ся", "сь", "ых", "их",
+    "ее", "ие", "ые", "ое", "ей", "ий", "ый", "ой",
     "ем", "ом", "ам", "ям", "ах", "ях", "ую", "юю", "ая", "яя",
-    "ов", "ев", "ёв", "ей", "ия", "ья", "ие", "ье", "ии",
+    "ов", "ев", "ёв", "ия", "ья", "ье", "ии",
     "а", "я", "о", "е", "ё", "у", "ю", "ы", "и",
 )
 
@@ -38,48 +48,37 @@ def _stem_ru(word: str) -> str:
     return word
 
 
-def _relevant_excerpt(query: str, text: str, max_chars: int = 360) -> tuple[float, str]:
-    query_terms = {
-        term for term in _tokens(query)
-        if term not in STOP_WORDS and (len(term) > 2 or term[0].isdigit())
-    }
-    if not query_terms:
-        return 0.0, ""
+def _score_words(query_stems: dict[str, str], words: list[str]) -> float:
+    if not words:
+        return 0.0
+    word_counts = Counter(words)
+    stem_counts = Counter(_stem_ru(w) for w in words)
 
-    query_stems = {_stem_ru(term): term for term in query_terms}
-
-    sentences = re.split(r"(?<=[.!?])\s+|(?<=[;])\s+", text.strip())
-    best_score = 0.0
-    best_sentence = ""
-    for sentence in sentences:
-        words = _tokens(sentence)
-        if not words:
+    matched = 0.0
+    for stem, orig_term in query_stems.items():
+        exact = min(word_counts[orig_term], 2)
+        if exact:
+            matched += float(exact)
             continue
-        word_counts = Counter(words)
-        stem_counts = Counter(_stem_ru(w) for w in words)
-
-        matched = 0.0
-        for stem, orig_term in query_stems.items():
-            exact = min(word_counts[orig_term], 2)
-            if exact:
-                matched += float(exact)
-            else:
-                stem_hits = min(stem_counts[stem], 2)
-                if stem_hits:
-                    matched += 0.75 * stem_hits
-
-        if not matched:
+        stem_hits = min(stem_counts[stem], 2)
+        if stem_hits:
+            matched += 0.75 * stem_hits
             continue
-        min_matched = 1.5 if len(query_terms) >= 4 else 0.75
-        if matched < min_matched:
-            continue
-        score = matched / (len(words) ** 0.5)
-        if score > best_score:
-            best_score = score
-            best_sentence = sentence.strip()
+        if len(stem) >= 5 and not stem[0].isdigit():
+            best_fuzzy = 0.0
+            for candidate_stem in stem_counts:
+                if len(candidate_stem) < 5 or abs(len(candidate_stem) - len(stem)) > 2:
+                    continue
+                if SequenceMatcher(None, stem, candidate_stem).ratio() >= 0.80:
+                    best_fuzzy = 0.75
+                    break
+            matched += best_fuzzy
+    return matched
 
+
+def _truncate_excerpt(best_sentence: str, query_terms: set[str], max_chars: int) -> str:
     if len(best_sentence) <= max_chars:
-        return best_score, best_sentence
+        return best_sentence
 
     match_positions = [
         match.start()
@@ -87,7 +86,7 @@ def _relevant_excerpt(query: str, text: str, max_chars: int = 360) -> tuple[floa
         for match in re.finditer(rf"(?<!\w){re.escape(_stem_ru(term))}\w*", best_sentence, re.IGNORECASE)
     ]
     if not match_positions:
-        return best_score, best_sentence[:max_chars].rsplit(" ", 1)[0] + "…"
+        return best_sentence[:max_chars].rsplit(" ", 1)[0] + "…"
 
     center = min(match_positions)
     start = max(0, center - max_chars // 3)
@@ -97,7 +96,50 @@ def _relevant_excerpt(query: str, text: str, max_chars: int = 360) -> tuple[floa
         excerpt = "…" + excerpt.lstrip()
     if end < len(best_sentence):
         excerpt = excerpt.rstrip() + "…"
-    return best_score, excerpt
+    return excerpt
+
+
+def _relevant_excerpt(query: str, text: str, max_chars: int = 360) -> tuple[float, str]:
+    query_terms = {
+        term for term in _tokens(query)
+        if term not in STOP_WORDS and (len(term) > 2 or term[0].isdigit())
+    }
+    if not query_terms:
+        return 0.0, ""
+
+    query_stems = {_stem_ru(term): term for term in query_terms}
+    min_matched = 1.5 if len(query_terms) >= 4 else 0.75
+
+    sentences = re.split(r"(?<=[.!?])\s+|(?<=[;])\s+", text.strip())
+    best_score = 0.0
+    best_sentence = ""
+    best_any_score = 0.0
+    best_any_sentence = ""
+
+    for sentence in sentences:
+        words = _tokens(sentence)
+        matched = _score_words(query_stems, words)
+        if not matched:
+            continue
+        score = matched / (len(words) ** 0.5)
+        if score > best_any_score:
+            best_any_score = score
+            best_any_sentence = sentence.strip()
+        if matched >= min_matched and score > best_score:
+            best_score = score
+            best_sentence = sentence.strip()
+
+    if best_score > 0:
+        return best_score, _truncate_excerpt(best_sentence, query_terms, max_chars)
+
+    # Если термины распределены по соседним предложениям одного чанка, оцениваем чанк целиком.
+    chunk_words = _tokens(text)
+    chunk_matched = _score_words(query_stems, chunk_words)
+    if chunk_matched >= min_matched and best_any_sentence:
+        chunk_score = (chunk_matched / max(len(chunk_words), 1) ** 0.5) * 0.7
+        return chunk_score, _truncate_excerpt(best_any_sentence, query_terms, max_chars)
+
+    return 0.0, ""
 
 
 class RAGService:

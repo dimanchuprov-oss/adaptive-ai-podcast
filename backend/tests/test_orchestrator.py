@@ -232,3 +232,38 @@ def test_orchestrator_reuses_last_context_on_short_followup():
     assert first["payload"]["citations"]
     assert followup["payload"]["text"] == "Это значит, что граф делит карту на зоны."
     assert len(llm.calls) == 2
+
+
+def test_orchestrator_uses_course_material_fallback_for_voice_input_mode():
+    class EmptySearchRAG:
+        def __init__(self) -> None:
+            self.course_calls = 0
+
+        async def retrieve(self, course_id: str, query: str, limit: int = 5) -> list[dict]:
+            del course_id, query, limit
+            return []
+
+        async def retrieve_course_material(self, course_id: str, limit: int = 8) -> list[dict]:
+            del course_id, limit
+            self.course_calls += 1
+            return [{
+                "source_id": "doc-1",
+                "filename": "notes.docx",
+                "locator": "документ",
+                "text": "Фишинг маскируется под рассылку отдела кадров.",
+            }]
+
+    rag = EmptySearchRAG()
+    llm = RecordingLLM("Фишинг часто маскируется под письма отдела кадров.")
+    orchestrator = Orchestrator(llm=llm, rag=rag)
+    session = LearningSession(id="sess-voice", course_id="course-1", user_id="user-1")
+
+    reply = asyncio.run(orchestrator.respond(
+        session,
+        ClientEvent(type="user.text", payload={"text": "расскажи про фишнг", "input_mode": "voice"}),
+    ))
+
+    assert rag.course_calls == 1
+    assert reply["payload"]["speaker_id"] == "ekaterina"
+    assert reply["payload"]["citations"]
+    assert len(llm.calls) == 1

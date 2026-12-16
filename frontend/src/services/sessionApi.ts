@@ -107,9 +107,13 @@ class SessionApi {
 
   sendAudioText(sessionId: string, text: string): boolean {
     return this.safeSend({
-      type: "user.audio.finish",
+      // The audio has already been transcribed by /api/voice/transcribe.
+      // From this point on it is the same text question as keyboard input.
+      // Sending it as user.audio.finish makes the voice path dependent on a
+      // separate event contract and can cause the assistant to ignore it.
+      type: "user.text",
       session_id: sessionId,
-      payload: { text },
+      payload: { text, input_mode: "voice" },
     });
   }
 
