@@ -159,7 +159,7 @@ def test_orchestrator_returns_refusal_without_calling_llm_when_rag_empty():
     assert reply["payload"]["provider"] == "rag_guard"
 
 
-def test_orchestrator_falls_back_to_stub_on_llm_error_and_budget_exhaustion():
+def test_orchestrator_surfaces_llm_error_and_budget_exhaustion():
     rag = FakeRAG([{
         "source_id": "doc-1",
         "filename": "lecture.pdf",
@@ -169,23 +169,21 @@ def test_orchestrator_falls_back_to_stub_on_llm_error_and_budget_exhaustion():
     orchestrator = Orchestrator(llm=FailingLLM(), rag=rag)
     session = LearningSession(id="sess-3", course_id="course-1", user_id="user-1")
 
-    fallback_reply = asyncio.run(orchestrator.respond(
-        session,
-        ClientEvent(type="user.text", payload={"text": "Что определяет граф?"}),
-    ))
-    assert fallback_reply["payload"]["fallback"] is True
-    assert fallback_reply["payload"]["provider"] == "stub"
-    assert "Трёхцветный граф" in fallback_reply["payload"]["text"]
+    with pytest.raises(httpx.ReadTimeout):
+        asyncio.run(orchestrator.respond(
+            session,
+            ClientEvent(type="user.text", payload={"text": "Что определяет граф?"}),
+        ))
 
     llm = RecordingLLM()
     budget_orchestrator = Orchestrator(llm=llm, rag=rag)
     session.usage_guard = UsageGuard(budget=0.0)
-    budget_reply = asyncio.run(budget_orchestrator.respond(
-        session,
-        ClientEvent(type="user.text", payload={"text": "Что определяет граф?"}),
-    ))
+    with pytest.raises(RuntimeError, match="AI session budget exhausted"):
+        asyncio.run(budget_orchestrator.respond(
+            session,
+            ClientEvent(type="user.text", payload={"text": "Что определяет граф?"}),
+        ))
     assert llm.calls == []
-    assert budget_reply["payload"]["fallback"] is True
 
 
 def test_orchestrator_raises_generation_cancelled_for_interrupted_id():
