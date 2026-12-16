@@ -151,3 +151,42 @@ def test_yandex_gpt_clears_citations_when_reply_is_refusal(monkeypatch):
 
     assert turn.citations == []
     assert turn.emotion == "serious"
+
+
+def test_yandex_stt_sends_lpcm_16k_and_oggopus_and_rejects_webm(monkeypatch):
+    from app.ai.providers.yandex import YandexSpeechKitSTTProvider
+
+    captured_calls: list[dict] = []
+
+    class FakeSTTClient:
+        def __init__(self, *args, **kwargs) -> None:
+            del args, kwargs
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args) -> None:
+            del args
+
+        async def post(self, url: str, params: dict, headers: dict, content: bytes) -> FakeResponse:
+            captured_calls.append({"url": url, "params": params, "headers": headers, "content": content})
+            return FakeResponse(json_data={"result": "Что такое трёхцветный граф?"})
+
+    monkeypatch.setattr(httpx, "AsyncClient", FakeSTTClient)
+    provider = YandexSpeechKitSTTProvider(
+        api_key="test-key",
+        folder_id="folder-123",
+        endpoint="https://stt.api.cloud.yandex.net",
+    )
+
+    lpcm_text = asyncio.run(provider.transcribe(b"\x01\x02\x03\x04", content_type="audio/lpcm"))
+    ogg_text = asyncio.run(provider.transcribe(b"OggS\x00", content_type="audio/ogg;codecs=opus"))
+
+    assert lpcm_text == "Что такое трёхцветный граф?"
+    assert ogg_text == "Что такое трёхцветный граф?"
+    assert captured_calls[0]["params"]["format"] == "lpcm"
+    assert captured_calls[0]["params"]["sampleRateHertz"] == "16000"
+    assert captured_calls[1]["params"]["format"] == "oggopus"
+
+    with pytest.raises(ValueError, match="Неподдерживаемый формат аудио"):
+        asyncio.run(provider.transcribe(b"webm-bytes", content_type="audio/webm;codecs=opus"))

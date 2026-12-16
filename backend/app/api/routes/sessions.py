@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from contextlib import suppress
 
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
@@ -7,6 +8,7 @@ from pydantic import BaseModel
 from app.realtime.protocol import ClientEvent
 from app.sessions.service import SessionService
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
 service = SessionService()
 
@@ -96,6 +98,15 @@ async def session_socket(websocket: WebSocket, session_id: str) -> None:
             })
         except WebSocketDisconnect:
             return
+        except Exception as exc:
+            logger.exception("Generation %s failed in session %s", generation_id, session_id)
+            if await service.is_generation_active(session_id, generation_id):
+                await send_json({
+                    "type": "session.error",
+                    "session_id": session_id,
+                    "generation_id": generation_id,
+                    "payload": {"detail": f"Не удалось сформировать ответ: {exc}"},
+                })
 
     await send_json({"type": "session.state", "session_id": session_id, "payload": {"status": "connected"}})
     generation_id = await service.begin_generation(session_id)

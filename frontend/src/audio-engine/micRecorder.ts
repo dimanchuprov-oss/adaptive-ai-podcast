@@ -123,12 +123,15 @@ export async function startMicRecording(
             resolve(lpcm);
             return;
           }
-          const ext = recordedType.includes("ogg") ? "ogg" : recordedType.includes("mp4") ? "m4a" : "webm";
-          resolve({
-            blob: rawBlob,
-            filename: `question.${ext}`,
-            contentType: recordedType,
-          });
+          if (recordedType.includes("ogg")) {
+            resolve({
+              blob: rawBlob,
+              filename: "question.ogg",
+              contentType: "audio/ogg",
+            });
+            return;
+          }
+          reject(new Error("Не удалось подготовить запись с микрофона в формате 16 кГц LPCM"));
         };
         if (recorder.state === "inactive") {
           stopTracks();

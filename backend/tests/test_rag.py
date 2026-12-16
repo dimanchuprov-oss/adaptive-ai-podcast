@@ -76,3 +76,40 @@ def test_relevant_excerpt_rejects_single_common_word_on_offtopic_query():
 
     assert score == 0.0
     assert excerpt == ""
+
+
+def test_relevant_excerpt_handles_voice_filler_words_and_minor_stt_distortion():
+    document = (
+        "Фишинг представляет собой попытку выманить учётные данные сотрудника через поддельное письмо. "
+        "При подозрении нужно обратиться в службу безопасности."
+    )
+
+    filler_score, filler_excerpt = _relevant_excerpt(
+        "Екатерина, подскажи пожалуйста подробнее про фишинг",
+        document,
+    )
+    typo_score, typo_excerpt = _relevant_excerpt(
+        "Что такое фишенг и как распознать подделку?",
+        document,
+    )
+
+    assert filler_score > 0
+    assert "Фишинг" in filler_excerpt
+    assert typo_score > 0
+    assert "Фишинг" in typo_excerpt
+
+
+def test_relevant_excerpt_matches_terms_across_adjacent_sentences_in_chunk():
+    document = (
+        "Фильтр маршрутизации анализирует входящий запрос. "
+        "При сбое срабатывает резервный обработчик. "
+        "Все ошибки пишутся в журнал."
+    )
+
+    score, excerpt = _relevant_excerpt(
+        "Как фильтр маршрутизации запускает резервный обработчик при сбое?",
+        document,
+    )
+
+    assert score > 0
+    assert excerpt

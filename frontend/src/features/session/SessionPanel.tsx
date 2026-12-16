@@ -375,7 +375,8 @@ export function SessionPanel({
       const response = await fetch("/api/voice/transcribe", { method: "POST", body: form });
       if (!mountedRef.current || voiceRequestIdRef.current !== requestId) return;
       if (!response.ok) {
-        throw new Error("Сервис распознавания речи недоступен");
+        const errBody = await response.json().catch(() => null) as { detail?: string } | null;
+        throw new Error(errBody?.detail || "Сервис распознавания речи недоступен");
       }
       const data = await response.json() as { text?: string };
       if (!mountedRef.current || voiceRequestIdRef.current !== requestId) return;
