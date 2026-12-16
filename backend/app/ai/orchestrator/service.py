@@ -3,8 +3,6 @@ from functools import lru_cache
 from pathlib import Path
 from uuid import uuid4
 
-import httpx
-
 from app.ai.providers.interfaces import LLMProvider
 from app.ai.providers.stub import StubLLMProvider
 from app.ai.providers.yandex import YandexGPTProvider
@@ -51,7 +49,6 @@ def _estimate_cost(tokens: int) -> float:
 
 class Orchestrator:
     def __init__(self, llm: LLMProvider | None = None, rag: RAGService | None = None) -> None:
-        self._fallback_llm = StubLLMProvider()
         if llm is not None:
             self.llm = llm
         elif settings.llm_provider == "yandex":
@@ -126,45 +123,19 @@ class Orchestrator:
             }
 
         presenter_prompt = _load_presenter_prompt(speaker_id)
-        is_fallback = False
-
         if not session.usage_guard.can_spend(0.01):
-            logger.warning("Session %s AI budget exhausted; falling back to stub", session.id)
-            turn = await self._fallback_llm.generate(
-                prompt=text,
-                context=context,
-                speaker_id=speaker_id,
-                history=session.history,
-                presenter_prompt=presenter_prompt,
-                course_title=session.course_title,
-            )
-            is_fallback = True
-        else:
-            try:
-                turn = await self.llm.generate(
-                    prompt=text,
-                    context=context,
-                    speaker_id=speaker_id,
-                    history=session.history,
-                    presenter_prompt=presenter_prompt,
-                    course_title=session.course_title,
-                )
-            except (httpx.HTTPError, httpx.TimeoutException, ValueError, KeyError, RuntimeError) as exc:
-                logger.warning(
-                    "LLM provider failed for session %s (generation %s): %s; using stub fallback",
-                    session.id,
-                    gen_id,
-                    exc,
-                )
-                turn = await self._fallback_llm.generate(
-                    prompt=text,
-                    context=context,
-                    speaker_id=speaker_id,
-                    history=session.history,
-                    presenter_prompt=presenter_prompt,
-                    course_title=session.course_title,
-                )
-                is_fallback = True
+            raise RuntimeError(f"AI session budget exhausted for session {session.id}")
+
+        # Provider failures must remain visible. A stub response that merely
+        # echoes retrieved excerpts can look like a successful model reply.
+        turn = await self.llm.generate(
+            prompt=text,
+            context=context,
+            speaker_id=speaker_id,
+            history=session.history,
+            presenter_prompt=presenter_prompt,
+            course_title=session.course_title,
+        )
 
         self._ensure_active(session, gen_id)
 
@@ -199,6 +170,6 @@ class Orchestrator:
                 "citations": turn.citations,
                 "emotion": turn.emotion,
                 "provider": turn.provider,
-                "fallback": is_fallback,
+                "fallback": False,
             },
         }

@@ -11,7 +11,7 @@ class StubLLMProvider:
         presenter_prompt: str = "",
         course_title: str = "",
     ) -> LLMTurn:
-        del prompt, history, presenter_prompt, course_title
+        del history, presenter_prompt, course_title
         citations = [
             {
                 "source_id": item["source_id"],
@@ -24,13 +24,17 @@ class StubLLMProvider:
             text = "По загруженным материалам нет подтверждённого ответа на этот вопрос. Уточните формулировку или загрузите релевантный документ."
             emotion = "serious"
         else:
-            excerpt = next(
-                (item["text"].strip() for item in context if item.get("text")),
-                "",
-            )
-            text = f"В материалах сказано: {excerpt}" if excerpt else (
-                "В найденном фрагменте нет текста для ответа."
-            )
+            excerpts = [item["text"].strip() for item in context if item.get("text")]
+            excerpt = " ".join(excerpts[:3])
+            # The local provider must remain strictly grounded: it may select and
+            # join retrieved excerpts, but must not invent explanations.
+            del prompt
+            if excerpt:
+                text = f"В материалах курса сказано: {excerpt}"
+            else:
+                text = (
+                    "В найденном фрагменте нет текста для ответа."
+                )
             emotion = "explaining" if speaker_id == "alexander" else "speaking"
         return LLMTurn(
             speaker_id=speaker_id,
